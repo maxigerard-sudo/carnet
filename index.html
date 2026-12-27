@@ -249,7 +249,7 @@ const EXOS=[
 ["kb-swing","Kettlebell swing","Cardio",7.5],["corde","Corde à sauter","Cardio",11]];
 const GROUPES=["Jambes","Pectoraux","Dos","Épaules","Biceps","Triceps","Gainage","Cardio"];const MOMENTS=["Petit-déjeuner","Déjeuner","Dîner","Collation"];
 const JOURS=["L","M","M","J","V","S","D"];
-const VERSION="2026.12.27-21";
+const VERSION="2026.12.27-22";
 
 const BADGES=[
  {id:"start",em:"🌱",lab:"Premier jour",test:s=>s.joursSuivis>=1},
@@ -1519,7 +1519,7 @@ function blocCoursesCG(P){
     ${b.length?`<details style="border-top:1px solid var(--line);padding:12px 0"><summary style="cursor:pointer;font-weight:600;font-size:15px">Petits-déjeuners et collations</summary>
       <div class="mut" style="margin:8px 0">Toujours les mêmes produits. Ajoutez-les dans Jow au moment du panier, avec vos autres articles du quotidien.</div>
       ${b.map(x=>`<div class="item" style="padding:8px 0"><span style="margin:0;font-size:14.5px;font-weight:500">${esc(x.nom)}</span><span class="mut" style="margin:0">${qte(x.q,x.u)}${x.placard?" · si besoin":""}</span></div>`).join("")}</details>`:""}
-    <div class="mut" style="border-top:1px solid var(--line);padding-top:12px">Quand tous les plats sont au menu, lancez les courses dans Jow, choisissez le Super U de Camphin-en-Pévèle, puis payez.</div></div>`;
+    <div class="mut" style="border-top:1px solid var(--line);padding-top:12px">Quand tous les plats sont au menu, lancez les courses dans Jow, choisissez l’Auchan Drive de Lezennes, puis payez.</div></div>`;
 }
 function ajouteCG(k,oui){const P=S.plan;P.ajoutes={...(P.ajoutes||{}),[k]:oui};sauver();setTimeout(()=>{if(S.tab==="semaine")rendre();},400);}
 let semOuvert="";
