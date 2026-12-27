@@ -249,7 +249,7 @@ const EXOS=[
 ["kb-swing","Kettlebell swing","Cardio",7.5],["corde","Corde à sauter","Cardio",11]];
 const GROUPES=["Jambes","Pectoraux","Dos","Épaules","Biceps","Triceps","Gainage","Cardio"];const MOMENTS=["Petit-déjeuner","Déjeuner","Dîner","Collation"];
 const JOURS=["L","M","M","J","V","S","D"];
-const VERSION="2026.12.27-15";
+const VERSION="2026.12.27-16";
 
 const BADGES=[
  {id:"start",em:"🌱",lab:"Premier jour",test:s=>s.joursSuivis>=1},
@@ -831,20 +831,26 @@ function extraireJSON(t){
   if(a<0||b<a)throw new Error("Réponse illisible");
   return JSON.parse(t.slice(a,b+1));
 }
-async function claude(prompt,maxTokens){
+async function claude(prompt,maxTokens,effort,essai){
   if(!S.profile.cle)throw new Error("Aucune clé API dans les réglages.");
+  const max=maxTokens||4000;
   const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",
     headers:{"content-type":"application/json","x-api-key":S.profile.cle,"anthropic-version":"2023-06-01",
              "anthropic-dangerous-direct-browser-access":"true"},
-    body:JSON.stringify({model:S.profile.modele||"claude-sonnet-5",max_tokens:maxTokens||2000,
+    body:JSON.stringify({model:S.profile.modele||"claude-sonnet-5",max_tokens:max,
+                         ...(effort?{output_config:{effort}}:{}),
                          messages:[{role:"user",content:prompt}]})});
   const brut=await r.text();
   if(!r.ok){
     let m=brut; try{m=(JSON.parse(brut).error||{}).message||brut;}catch(e){}
+    if(r.status===400&&effort&&/effort|output_config/i.test(m))return claude(prompt,max,"",essai); // modèle sans ce réglage
     throw new Error("HTTP "+r.status+" — "+String(m).slice(0,160));
   }
   const d=JSON.parse(brut);
-  if(d.stop_reason==="max_tokens")throw new Error("Réponse tronquée : augmentez la limite ou réduisez la demande.");
+  if(d.stop_reason==="max_tokens"){
+    if(!essai)return claude(prompt,Math.min(32000,max*2),"low",1);
+    throw new Error("Réponse trop longue, même après un second essai.");
+  }
   return d.content.filter(c=>c.type==="text").map(c=>c.text).join("");
 }
 
@@ -942,7 +948,7 @@ async function fusionnerCourses(){
     const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",
       headers:{"content-type":"application/json","x-api-key":S.profile.cle,"anthropic-version":"2023-06-01",
                "anthropic-dangerous-direct-browser-access":"true"},
-      body:JSON.stringify({model:S.profile.modele||"claude-sonnet-5",max_tokens:1500,messages:[{role:"user",content:
+      body:JSON.stringify({model:S.profile.modele||"claude-sonnet-5",max_tokens:10000,messages:[{role:"user",content:
 `Consolide ces listes d'ingrédients en une seule liste de courses.
 Additionne les quantités d'un même ingrédient, convertis vers l'unité d'achat courante en Belgique
 (un paquet, une botte, 500 g…), et regroupe par rayon de supermarché.
@@ -1017,7 +1023,7 @@ p/g/l en grammes. Sois réaliste et prudent. Si rien n'est identifiable, renvoie
     const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",
       headers:{"content-type":"application/json","x-api-key":S.profile.cle,"anthropic-version":"2023-06-01",
                "anthropic-dangerous-direct-browser-access":"true"},
-      body:JSON.stringify({model:S.profile.modele||"claude-sonnet-5",max_tokens:1000,messages:[{role:"user",content:contenu}]})});
+      body:JSON.stringify({model:S.profile.modele||"claude-sonnet-5",max_tokens:6000,messages:[{role:"user",content:contenu}]})});
     const brut=await r.text();
     if(!r.ok){let m=brut;try{m=(JSON.parse(brut).error||{}).message||brut;}catch(x){}
       throw new Error("HTTP "+r.status+" — "+String(m).slice(0,160));}
@@ -1372,7 +1378,10 @@ const aAcheter=P=>listeCourses(P).filter(x=>!(P.off&&x.k in P.off?P.off[x.k]:x.p
 const urlCG=n=>"https://www.collectandgo.be/fr/recherche?searchTerm="+encodeURIComponent(n).replace(/%20/g,"+");
 function blocCourses(P){
   const l=listeCourses(P), a=aAcheter(P), ks=new Set(a.map(x=>x.k)); let ray="";
-  return `<div class="card"><div class="between" style="margin-bottom:6px"><div class="t" style="margin:0">Courses de la semaine</div><div class="mut">${a.length} articles</div></div>
+  const manque=sansDetail(P).length;
+  return `<div class="card">${manque?`<div class="warn" style="margin:0 0 12px">${manque} recette${manque>1?"s":""} sans ingrédients : la liste est incomplète.
+      <button class="s" style="width:100%;margin-top:10px" onclick="completerRecettes()" ${semOccupe?"disabled":""}>${semOccupe?esc(semOccupe):"Compléter les recettes"}</button></div>`:""}
+    <div class="between" style="margin-bottom:6px"><div class="t" style="margin:0">Courses de la semaine</div><div class="mut">${a.length} articles</div></div>
     <div class="mut">Décochez ce que vous avez déjà. « Voir » ouvre le produit chez Collect&amp;Go.</div>
     ${l.map((x,n)=>{const t=x.rayon!==ray?`<div class="u" style="margin:14px 0 2px">${esc(ray=x.rayon)}</div>`:"";
       return t+`<div class="item" style="padding:8px 0"><label class="row" style="flex:1;cursor:pointer;min-width:0"><input type="checkbox" ${ks.has(x.k)?"checked":""} onchange="basculeCourse(${n},this.checked)"
@@ -1447,29 +1456,58 @@ const regleRepas=()=>{const p=sem();return `Cuisine belge et française simple, 
 Valeurs et quantités pour UNE portion. Noms d'ingrédients génériques et TOUJOURS identiques d'une recette à l'autre, au singulier, sans marque ni préparation. "placard":true pour sel, épices, huile, vinaigre, whey, créatine.`;};
 async function planifierRepas(){
   const P=S.plan;if(!P||semOccupe)return; const o=cible(), c=ciblesPlan(P);
-  semOccupe="Repas en cours de création…";semErreur="";if(S.tab==="semaine")rendre();
+  semOccupe="Menu de la semaine…";semErreur="";if(S.tab==="semaine")rendre();
   try{
+    // 1. le menu seul : court, donc jamais coupé
     const r=extraireJSON(await claude(`${REGLES_CONSEIL}
 
 ${contexteConseil()}
 
-Prépare les repas de la semaine. ${regleRepas()}
+Prépare le MENU de la semaine, sans les ingrédients ni la préparation. ${regleRepas()}
 Besoins par jour, entraînement compris :
 ${P.jours.map((j,i)=>`Jour ${i} (${dateFr(decale(P.debut,i),{weekday:"long"})}) : ${c[i]} kcal, au moins ${o.prot} g de protéines. ${j.seances.map(x=>(x.moment?x.moment+" : ":"")+x.titre+" "+x.min+" min, effort "+x.rpe+"/10").join(" ; ")||"repos"}`).join("\n")}
 - Quatre prises par jour : Petit-déjeuner, Déjeuner, Collation, Dîner. Plus de glucides les jours chargés, repas digeste 2 à 3 h avant l'effort, protéines et glucides après.
 - Limite le travail et le gaspillage : 2 ou 3 petits-déjeuners, 2 ou 3 collations, dîners réutilisés au déjeuner du lendemain. 13 recettes différentes au maximum.
 - Légumes à chaque déjeuner et dîner, poisson deux fois, dont une fois gras.
 Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
-{"recettes":{"r1":${FORMAT_RECETTE}},
- "jours":[[{"m":"Petit-déjeuner","r":"r1"},{"m":"Déjeuner","r":"r2"},{"m":"Collation","r":"r3"},{"m":"Dîner","r":"r4"}]]}
-"jours" contient 7 listes, du jour 0 au jour 6. Quatre étapes au maximum par recette.`,16000));
+{"recettes":{"r1":{"nom":"nom précis avec les ingrédients principaux","min":20,"kcal":600,"p":45,"g":60,"l":18}},
+ "jours":[["r1","r2","r3","r4"]]}
+"jours" contient 7 listes, du jour 0 au jour 6, dans l'ordre petit-déjeuner, déjeuner, collation, dîner.`,16000,"medium"));
     const rec={};Object.entries(r.recettes||{}).forEach(([k,v])=>{if(v&&typeof v==="object")rec[k]=lireRecette(v);});
     if(!Array.isArray(r.jours)||!Object.keys(rec).length)throw new Error("aucun repas reçu.");
+    const ordre=["Petit-déjeuner","Déjeuner","Collation","Dîner"];
     P.recettes=rec;P.off={};
     P.jours.forEach((j,i)=>{j.cible=c[i];
-      j.repas=(Array.isArray(r.jours[i])?r.jours[i]:[]).filter(x=>x&&rec[x.r]).map(x=>({m:MOMENTS.includes(x.m)?x.m:"Collation",r:x.r,x:1}));ajusterPortions(P,i);});
+      j.repas=(Array.isArray(r.jours[i])?r.jours[i]:[]).slice(0,4).map((x,n)=>({m:ordre[n],r:x,x:1})).filter(x=>rec[x.r]);ajusterPortions(P,i);});
     sauver();
-  }catch(e){semErreur="Repas : "+String(e.message||e)+" Les séances sont enregistrées, vous pouvez relancer les repas.";}
+  }catch(e){semErreur="Menu : "+String(e.message||e)+" Les séances sont enregistrées : touchez « Créer les repas » pour réessayer.";
+    semOccupe="";if(S.tab==="semaine")rendre();return;}
+  semOccupe="";await completerRecettes();
+}
+const sansDetail=P=>Object.keys(P.recettes).filter(k=>!P.recettes[k].ingredients.length&&P.jours.some(j=>j.repas.some(r=>r.r===k)));
+/* 2. ingrédients et préparation, par petits lots ; ce qui est reçu est gardé même si un lot échoue */
+async function completerRecettes(){
+  const P=S.plan;if(!P||semOccupe)return; let reste=sansDetail(P); const total=reste.length, noms=new Set();
+  Object.values(P.recettes).forEach(q=>q.ingredients.forEach(g=>noms.add(g.nom)));
+  semErreur="";
+  while(reste.length){
+    const lot=reste.splice(0,4);
+    semOccupe=`Recettes ${total-reste.length} / ${total}…`;if(S.tab==="semaine")rendre();
+    try{
+      const r=extraireJSON(await claude(`Détaille ces recettes pour UNE portion, en respectant leurs valeurs nutritionnelles. ${regleRepas()}
+Santé : ${S.profile.santeCtx||"rien de signalé"}.
+${lot.map(k=>{const q=P.recettes[k];return `${k} : ${q.nom}, ${q.min} min, ${q.kcal} kcal, P ${q.p} G ${q.g} L ${q.l} g`;}).join("\n")}
+Noms d'ingrédients déjà utilisés, à reprendre à l'identique si c'est le même produit : ${[...noms].join(", ")||"aucun"}.
+Rayons possibles : Fruits & légumes, Viande & poisson, Crèmerie, Boulangerie, Épicerie, Surgelés, Divers.
+Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
+{"${lot[0]}":{"ingredients":[{"nom":"blanc de poulet","q":150,"u":"g|ml|pièce|tranche|c. à soupe","rayon":"Viande & poisson","placard":false}],"etapes":["phrase courte"]}}
+Quatre étapes au maximum par recette.`,8000,"low"));
+      if(S.plan!==P){semOccupe="";return;}
+      lot.forEach(k=>{const v=r[k];if(!v)return;const d=lireRecette(v);P.recettes[k].ingredients=d.ingredients;P.recettes[k].etapes=d.etapes;d.ingredients.forEach(g=>noms.add(g.nom));});
+      sauver();
+    }catch(e){semErreur="Recettes : "+String(e.message||e);break;}
+  }
+  if(!semErreur&&sansDetail(P).length)semErreur="Certaines recettes sont incomplètes.";
   semOccupe="";if(S.tab==="semaine")rendre();
 }
 /* Les portions sont ajustées (de 75 à 135 %) pour atteindre la cible du jour. */
@@ -1681,7 +1719,7 @@ async function estimerSeance(){
     const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",
       headers:{"content-type":"application/json","x-api-key":S.profile.cle,"anthropic-version":"2023-06-01",
                "anthropic-dangerous-direct-browser-access":"true"},
-      body:JSON.stringify({model:S.profile.modele||"claude-sonnet-5",max_tokens:600,messages:[{role:"user",content:
+      body:JSON.stringify({model:S.profile.modele||"claude-sonnet-5",max_tokens:4000,messages:[{role:"user",content:
 `Estime la dépense énergétique de cette activité physique par la méthode des MET (compendium de Ainsworth).
 Activité : "${txt}"
 ${min?`Durée indiquée : ${min} minutes.`:"Durée non précisée — déduis-la de la description, sinon prends une valeur typique."}
