@@ -249,7 +249,7 @@ const EXOS=[
 ["kb-swing","Kettlebell swing","Cardio",7.5],["corde","Corde à sauter","Cardio",11]];
 const GROUPES=["Jambes","Pectoraux","Dos","Épaules","Biceps","Triceps","Gainage","Cardio"];const MOMENTS=["Petit-déjeuner","Déjeuner","Dîner","Collation"];
 const JOURS=["L","M","M","J","V","S","D"];
-const VERSION="2026.12.27-16";
+const VERSION="2026.12.27-17";
 
 const BADGES=[
  {id:"start",em:"🌱",lab:"Premier jour",test:s=>s.joursSuivis>=1},
@@ -831,16 +831,32 @@ function extraireJSON(t){
   if(a<0||b<a)throw new Error("Réponse illisible");
   return JSON.parse(t.slice(a,b+1));
 }
+/* iOS coupe les requêtes quand l'écran se verrouille ou qu'on change d'app : on attend le retour, puis on reprend. */
+const pret=()=>new Promise(ok=>{const t0=Date.now();(function f(){
+  if((!document.hidden&&navigator.onLine)||Date.now()-t0>6e5)ok();else setTimeout(f,500);})();});
+async function requete(url,opts){
+  for(let n=0;;n++){
+    try{const r=await fetch(url,opts);return {ok:r.ok,status:r.status,brut:await r.text()};}
+    catch(e){if(n>=3)throw new Error("connexion interrompue. Vérifiez le réseau, puis réessayez.");
+      await new Promise(x=>setTimeout(x,1000*(n+1)));await pret();}
+  }
+}
+let verrou=null;
+async function ecranAllume(oui){
+  try{if(oui&&!verrou&&navigator.wakeLock)verrou=await navigator.wakeLock.request("screen");
+    else if(!oui&&verrou){const v=verrou;verrou=null;await v.release();}}catch(e){verrou=null;}
+}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&semOccupe){verrou=null;ecranAllume(true);}});
 async function claude(prompt,maxTokens,effort,essai){
   if(!S.profile.cle)throw new Error("Aucune clé API dans les réglages.");
   const max=maxTokens||4000;
-  const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",
+  const r=await requete("https://api.anthropic.com/v1/messages",{method:"POST",
     headers:{"content-type":"application/json","x-api-key":S.profile.cle,"anthropic-version":"2023-06-01",
              "anthropic-dangerous-direct-browser-access":"true"},
     body:JSON.stringify({model:S.profile.modele||"claude-sonnet-5",max_tokens:max,
                          ...(effort?{output_config:{effort}}:{}),
                          messages:[{role:"user",content:prompt}]})});
-  const brut=await r.text();
+  const brut=r.brut;
   if(!r.ok){
     let m=brut; try{m=(JSON.parse(brut).error||{}).message||brut;}catch(e){}
     if(r.status===400&&effort&&/effort|output_config/i.test(m))return claude(prompt,max,"",essai); // modèle sans ce réglage
@@ -1322,6 +1338,8 @@ function vSemaine(){
     ${S.profile.cle?`<button style="width:100%;margin-top:12px" onclick="planifier()" ${semOccupe?"disabled":""}>${semOccupe?'<span class="spin">◠</span> '+esc(semOccupe):P?"Créer une nouvelle semaine":"Créer ma semaine"}</button>
       <div class="mut" style="margin-top:8px">Une à deux minutes : gardez Carnet ouvert.</div>`:`<div class="warn">Ajoutez votre clé Anthropic dans les réglages.</div>`}
     ${semErreur?`<div class="warn">${esc(semErreur)}</div>`:""}
+    ${P&&!semOccupe&&S.profile.cle&&sansDetail(P).length?`<button class="ghost" style="width:100%;margin-top:10px" onclick="completerRecettes()">Compléter les recettes (${sansDetail(P).length})</button>`
+      :P&&!semOccupe&&S.profile.cle&&!P.jours.some(j=>j.repas.length)?`<button class="ghost" style="width:100%;margin-top:10px" onclick="planifierRepas()">Créer les repas</button>`:""}
     <details style="margin-top:14px"><summary style="cursor:pointer;font-weight:600;font-size:14px">Mes réglages</summary>
       <div style="display:grid;gap:10px;margin-top:12px">${ch("but","Objectif")}
       <div class="grid2">${ch("champ","Date du championnat","date")}${ch("heures","Pickleball, h/semaine")}${ch("dupr","DUPR actuel")}${ch("duprBut","DUPR visé")}
@@ -1342,13 +1360,15 @@ function blocPlan(P){
       <div class="mut">${h(b.pick)} de pickleball · ${h(b.total)} au total</div></div>
     ${P.focus?`<div style="font-size:14px;line-height:1.55;margin-bottom:10px">${esc(P.focus)}</div>`:""}
     ${b.pct>40?`<div class="warn" style="margin:0 0 10px">${b.pct} % du pickleball est en solo : votre règle est 40 % au maximum. Remplacez une séance machine par un match.</div>`:""}
+    ${P.jours.every(d=>d.seances.some(x=>x.type!=="mobilite"))?`<div class="warn" style="margin:0 0 10px">Aucun jour de repos complet : supprimez ou déplacez une séance.</div>`:""}
     <div class="row" style="gap:5px">${JOURS.map((l,n)=>{const d=P.jours[n], dw=(new Date(decale(P.debut,n)+"T12:00:00").getDay()+6)%7;return `<button class="chip ${n===i?"on":""}" style="flex:1;padding:8px 0;border-radius:12px" onclick="semJour=${n};rendre()">
       ${JOURS[dw]}<br><span style="font-size:11px">${d.seances.length?(d.seances.every(x=>x.fait)?"✓":"●".repeat(Math.min(3,d.seances.length))):"·"}</span></button>`;}).join("")}</div>
     <div style="font-weight:700;margin:16px 0 4px;text-transform:capitalize">${dateFr(date)}</div>
     ${j.seances.length?j.seances.map((x,n)=>`<div style="border-top:1px solid var(--line);padding:12px 0">
       <div class="between" style="align-items:flex-start"><div><div class="u" style="color:${COUL_T[x.type]||"var(--mut)"}">${esc(x.moment||"")} · ${x.min} min · effort ${x.rpe}/10</div>
         <div style="font-weight:700;font-size:16px">${esc(x.titre)}</div></div>
-        <button class="${x.fait?"ghost ":""}s" ${futur?"disabled":""} onclick="faitPlan(${i},${n})">${x.fait?"✓ Fait":"Fait"}</button></div>
+        <div class="row" style="gap:4px"><button class="${x.fait?"ghost ":""}s" ${futur?"disabled":""} onclick="faitPlan(${i},${n})">${x.fait?"✓ Fait":"Fait"}</button>
+          ${x.fait?"":`<button class="icon" onclick="supprimerSeance(${i},${n})" aria-label="Supprimer la séance">✕</button>`}</div></div>
       <ul style="margin:8px 0 0;padding-left:18px;font-size:14px;line-height:1.6">${x.contenu.map(c=>`<li>${esc(c)}</li>`).join("")}</ul></div>`).join("")
       :`<div class="ok">Repos. Marche, mobilité, sommeil : c'est là que la charge devient du progrès.</div>`}
     <div class="between" style="margin-top:14px"><div class="u">Repas</div><div class="mut">${rd(tot.k)} kcal · ${rd(tot.p)} g de protéines${j.cible?" · visé "+j.cible:""}</div></div>
@@ -1400,6 +1420,8 @@ function faitPlan(i,n){
   else{x.fait=Date.now();j.seances.push({id:x.fait,nom:x.titre,min:x.min,kcal:kcalSeance(x.met,x.min)});}
   touche(j);sauver();rendre();if(x.fait)toast("Séance notée · +20 pts");
 }
+function supprimerSeance(i,n){if(!confirm("Supprimer cette séance de la semaine ?"))return;
+  const P=S.plan;P.jours[i].seances.splice(n,1);const c=ciblesPlan(P);if(P.jours[i].cible){P.jours[i].cible=c[i];ajusterPortions(P,i);}sauver();rendre();}
 function mangePlan(i,n){
   const r=S.plan.jours[i].repas[n],q=S.plan.recettes[r.r],j=jourData(decale(S.plan.debut,i)); r.fait=Date.now();
   j.repas.push({id:r.fait,moment:r.m,nom:q.nom,kcal:rd(q.kcal*r.x),p:rd(q.p*r.x,1),g:rd(q.g*r.x,1),l:rd(q.l*r.x,1)});
@@ -1416,7 +1438,7 @@ async function planifier(){
   if(S.plan&&!confirm("Remplacer la semaine actuelle ? Ce qui est déjà noté dans le journal est conservé."))return;
   if(!sem().cycle)setSem("cycle",debut);
   const p=sem(), ph=phase(debut);
-  semOccupe="Séances en cours de création…";semErreur="";rendre();
+  semOccupe="Séances en cours de création…";semErreur="";rendre();ecranAllume(true);
   try{
     const r=extraireJSON(await claude(`${REGLES_CONSEIL}
 
@@ -1447,7 +1469,7 @@ Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
         rpe:rd(borne(x.rpe,1,10,5)),met:borne(x.met,1.5,11,5),contenu:(Array.isArray(x.contenu)?x.contenu:[]).map(String).slice(0,6)});});
     if(!jours.some(j=>j.seances.length))throw new Error("aucune séance reçue.");
     S.plan={debut,phase:ph.nom,focus:String(r.focus||""),jours,recettes:{},off:{}};semJour=null;sauver();
-  }catch(e){semErreur="Séances : "+String(e.message||e);semOccupe="";if(S.tab==="semaine")rendre();return;}
+  }catch(e){semErreur="Séances : "+String(e.message||e);semOccupe="";ecranAllume(false);if(S.tab==="semaine")rendre();return;}
   semOccupe="";await planifierRepas();
 }
 function ciblesPlan(P){const o=cible();return P.jours.map(j=>rd((o.cible+sportNet(j.seances.map(x=>({min:x.min,kcal:kcalSeance(x.met,x.min)})),o.mb))/10)*10);}
@@ -1456,7 +1478,7 @@ const regleRepas=()=>{const p=sem();return `Cuisine belge et française simple, 
 Valeurs et quantités pour UNE portion. Noms d'ingrédients génériques et TOUJOURS identiques d'une recette à l'autre, au singulier, sans marque ni préparation. "placard":true pour sel, épices, huile, vinaigre, whey, créatine.`;};
 async function planifierRepas(){
   const P=S.plan;if(!P||semOccupe)return; const o=cible(), c=ciblesPlan(P);
-  semOccupe="Menu de la semaine…";semErreur="";if(S.tab==="semaine")rendre();
+  semOccupe="Menu de la semaine…";semErreur="";ecranAllume(true);if(S.tab==="semaine")rendre();
   try{
     // 1. le menu seul : court, donc jamais coupé
     const r=extraireJSON(await claude(`${REGLES_CONSEIL}
@@ -1481,7 +1503,7 @@ Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
       j.repas=(Array.isArray(r.jours[i])?r.jours[i]:[]).slice(0,4).map((x,n)=>({m:ordre[n],r:x,x:1})).filter(x=>rec[x.r]);ajusterPortions(P,i);});
     sauver();
   }catch(e){semErreur="Menu : "+String(e.message||e)+" Les séances sont enregistrées : touchez « Créer les repas » pour réessayer.";
-    semOccupe="";if(S.tab==="semaine")rendre();return;}
+    semOccupe="";ecranAllume(false);if(S.tab==="semaine")rendre();return;}
   semOccupe="";await completerRecettes();
 }
 const sansDetail=P=>Object.keys(P.recettes).filter(k=>!P.recettes[k].ingredients.length&&P.jours.some(j=>j.repas.some(r=>r.r===k)));
@@ -1489,7 +1511,7 @@ const sansDetail=P=>Object.keys(P.recettes).filter(k=>!P.recettes[k].ingredients
 async function completerRecettes(){
   const P=S.plan;if(!P||semOccupe)return; let reste=sansDetail(P); const total=reste.length, noms=new Set();
   Object.values(P.recettes).forEach(q=>q.ingredients.forEach(g=>noms.add(g.nom)));
-  semErreur="";
+  semErreur="";ecranAllume(true);
   while(reste.length){
     const lot=reste.splice(0,4);
     semOccupe=`Recettes ${total-reste.length} / ${total}…`;if(S.tab==="semaine")rendre();
@@ -1508,7 +1530,7 @@ Quatre étapes au maximum par recette.`,8000,"low"));
     }catch(e){semErreur="Recettes : "+String(e.message||e);break;}
   }
   if(!semErreur&&sansDetail(P).length)semErreur="Certaines recettes sont incomplètes.";
-  semOccupe="";if(S.tab==="semaine")rendre();
+  semOccupe="";ecranAllume(false);if(S.tab==="semaine")rendre();
 }
 /* Les portions sont ajustées (de 75 à 135 %) pour atteindre la cible du jour. */
 function ajusterPortions(P,i){
