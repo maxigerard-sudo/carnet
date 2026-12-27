@@ -249,7 +249,7 @@ const EXOS=[
 ["kb-swing","Kettlebell swing","Cardio",7.5],["corde","Corde à sauter","Cardio",11]];
 const GROUPES=["Jambes","Pectoraux","Dos","Épaules","Biceps","Triceps","Gainage","Cardio"];const MOMENTS=["Petit-déjeuner","Déjeuner","Dîner","Collation"];
 const JOURS=["L","M","M","J","V","S","D"];
-const VERSION="2026.12.27-13";
+const VERSION="2026.12.27-14";
 
 const BADGES=[
  {id:"start",em:"🌱",lab:"Premier jour",test:s=>s.joursSuivis>=1},
@@ -283,7 +283,7 @@ function dbSet(k,v){return new Promise(ok=>{ if(!db)return ok();
 
 const DEFAUT={sexe:"H",age:40,taille:178,activite:1.375,objectif:"perte",rythme:.5,poidsCible:78,
               niveau:2,jours:3,materiel:["salle"],cle:"",modele:"claude-sonnet-5",
-              doseWhey:30,doseCreatine:5,santeCtx:"",conseilAuto:"oui",vus:[],sbUrl:"",sbKey:""};
+              doseWhey:30,doseCreatine:5,santeCtx:"",conseilAuto:"oui",sang:[],sangMaj:0,vus:[],sbUrl:"",sbKey:""};
 let AUTH=null;                              // {access_token, refresh_token, expires_at, user_id, email}
 let SYNC={etat:"off",msg:"",dernier:0};     // off | ok | occupe | erreur
 let S={profile:{...DEFAUT},mesures:[],journal:{},perfs:{},courses:[],listeFusion:[],coach:null,conseil:null,jour:aujourdhui(),tab:"bilan",sousOnglet:"mesures"};
@@ -473,7 +473,9 @@ function fusionnerDistant(t,lignes){
       S.perfs[r.exo_id]=h.sort((a,b)=>a.date.localeCompare(b.date)).slice(-20);
     });
   }else if(t==="profil"&&lignes[0]){
-    const d=lignes[0].donnees||{};
+    const d={...(lignes[0].donnees||{})};
+    // Un bilan ajouté pendant une synchronisation ne doit pas être écrasé.
+    if((S.profile.sangMaj||0)>(d.sangMaj||0)){delete d.sang;delete d.sangMaj;}
     // Les identifiants restent locaux : jamais écrasés par le distant.
     S.profile={...S.profile,...d,cle:S.profile.cle,sbUrl:S.profile.sbUrl,sbKey:S.profile.sbKey};n++;
   }
@@ -1159,6 +1161,9 @@ function contexteConseil(){
 SANTÉ SIGNALÉE PAR LA PERSONNE
 ${S.profile.santeCtx||"Rien de renseigné."}
 
+PRISES DE SANG
+${contexteSang()}
+
 14 DERNIERS JOURS (une donnée absente n'est pas un zéro : montre non portée ou journal non rempli)
 ${L.join("\n")||"Aucune donnée."}
 
@@ -1173,6 +1178,7 @@ Règles :
 - Donne l'explication la plus probable et ce qu'il faut faire. N'affirme pas une maladie comme certaine.
 - Tiens compte de ses traitements, allergies et antécédents. Ne propose jamais de commencer, d'arrêter ou de changer la dose d'un médicament prescrit : dis-lui quoi demander à son médecin ou pharmacien.
 - Ne conseille ni jeûne prolongé, ni apports sous sa cible calorique, ni compensation d'un excès par le sport.
+- Prises de sang : compare aux normes du labo et au bilan précédent, tiens compte de la date (un bilan de plus d'un an ne décrit plus son état actuel) et n'en reparle que si c'est utile aujourd'hui. La créatine et la masse musculaire peuvent élever la créatinine sans maladie rénale ; un effort intense récent peut élever les CK, ASAT, ALAT et LDH.
 - Si quelque chose justifie une consultation, dis-le clairement, avec le délai et le motif. En cas de signe d'urgence (douleur thoracique, essoufflement au repos, malaise, faiblesse ou trouble de la parole soudains, idées suicidaires), commence par dire d'appeler le 112.`;
 let conseilEnCours=false, conseilErreur="", conseilEssai=0, reponseQ="";
 function assezDeDonnees(){
@@ -1663,6 +1669,8 @@ function vSante(){
       ?`<div class="ok">La dépense mesurée remplace l'estimation théorique dans le bilan du jour.</div>`
       :`<div class="ok">Montre portée une partie de la journée seulement : le bilan garde l'estimation théorique.</div>`}</div>
 
+  ${carteSang()}
+
   ${carteMontre()}
 
   <div class="card"><div class="t">Lire ces signaux</div>
@@ -1674,6 +1682,209 @@ function vSante(){
 function setSante(k,v){const j=jourData();j.sante=j.sante||{};const m={...(j.sante._man||{})};
   if(v===""){delete m[k];j.sante[k]=null;}else{m[k]=true;j.sante[k]=Number(v);}
   j.sante._man=m;touche(j);sauver();}
+
+/* ================================================================
+   PRISES DE SANG
+   Le document est masqué puis lu ; seules les valeurs validées sont gardées.
+   ================================================================ */
+const nombre=v=>{const n=parseFloat(String(v??"").replace(/\s/g,"").replace(",",".").replace(/^[<>≤≥]+/,""));return isFinite(n)?n:null;};
+const bilansTries=()=>[...(S.profile.sang||[])].sort((a,b)=>b.date.localeCompare(a.date));
+function statutSang(m){
+  if(m.valeur==null)return "";
+  // « < 5 » ne peut pas être déclaré trop bas, « > 90 » ne peut pas être déclaré trop haut
+  if(m.min!=null&&m.valeur<m.min&&m.op!==">"&&m.op!=="<")return "bas";
+  if(m.max!=null&&m.valeur>m.max&&m.op!=="<")return "haut";
+  if(m.min!=null&&m.op==="<"&&m.valeur<=m.min)return "bas";
+  return "";
+}
+const normeTxt=m=>m.min!=null&&m.max!=null?m.min+" – "+m.max:m.max!=null?"< "+m.max:m.min!=null?"> "+m.min:"";
+const cleM=m=>(m.cle||m.nom||"").toLowerCase()+"|"+(m.unite||"").toLowerCase().replace(/\s/g,"");
+function historique(m){return bilansTries().reverse().map(b=>{const x=b.marqueurs.find(y=>cleM(y)===cleM(m)&&y.valeur!=null);
+  return x?{date:b.date,v:x.valeur}:null;}).filter(Boolean);}
+function contexteSang(){
+  const b=bilansTries().slice(0,3); if(!b.length)return "Aucune enregistrée.";
+  return b.map((x,i)=>`Bilan du ${x.date}${x.jeun?", à jeun : "+x.jeun:""}${x.effort==="oui"?", effort intense dans les 48 h précédentes":""} : `
+    +x.marqueurs.filter(m=>i===0||statutSang(m)).map(m=>`${m.nom} ${m.op||""}${m.valeur} ${m.unite||""}`
+      +(normeTxt(m)?` (norme ${normeTxt(m)})`:"")+(statutSang(m)?" "+statutSang(m).toUpperCase():"")).join(" ; ")).join("\n");
+}
+let sangOuvert="", sangErreur="", sangOccupe=false;
+function carteSang(){
+  const bs=bilansTries(), b=bs[0];
+  return `<div class="card"><div class="between" style="margin-bottom:10px"><div class="t" style="margin:0">Prises de sang</div>
+      ${b?`<div class="mut">${esc(dateFr(b.date,{day:"numeric",month:"long",year:"numeric"}))}</div>`:""}</div>
+    ${b?blocBilan(b):`<div class="mut">Ajoutez le rapport du labo, en photo ou en PDF. Les valeurs sont lues, vous les vérifiez, puis le conseiller en tient compte.</div>`}
+    ${S.profile.cle?`<label class="chip on" style="display:block;text-align:center;margin-top:14px;padding:12px;cursor:pointer">Ajouter une prise de sang
+      <input type="file" accept="image/*,application/pdf" multiple class="hide" onchange="ouvrirImportSang(this.files);this.value=''"></label>`
+      :`<div class="mut" style="margin-top:12px">Ajoutez votre clé Anthropic dans les réglages pour lire un rapport.</div>`}
+    ${bs.length>1?`<div class="u" style="margin:16px 0 4px">Bilans précédents</div>${bs.slice(1).map(x=>`<div class="item">
+      <button class="icon" style="color:var(--txt);text-align:left;flex:1" onclick="sangOuvert=sangOuvert==='${x.id}'?'':'${x.id}';rendre()">
+        ${esc(dateFr(x.date,{day:"numeric",month:"long",year:"numeric"}))}</button>
+      <span class="mut">${x.marqueurs.filter(statutSang).length} hors norme</span></div>${sangOuvert===x.id?blocBilan(x):""}`).join("")}`:""}</div>`;
+}
+function ligneMarqueur(m){
+  const st=statutSang(m), h=historique(m), i=h.length;
+  let courbeM="";
+  if(i>1){const vs=h.map(x=>x.v),mi=Math.min(...vs),ma=Math.max(...vs),e=ma-mi||1;
+    courbeM=`<svg viewBox="0 0 60 20" width="60" height="20" aria-label="Évolution"><polyline fill="none" stroke="var(--in)" stroke-width="2"
+      points="${h.map((x,n)=>(3+n/(i-1)*54).toFixed(1)+","+(17-(x.v-mi)/e*14).toFixed(1)).join(" ")}"/></svg>`;}
+  return `<div class="item"><div style="min-width:0"><div style="font-weight:500">${esc(m.nom)}</div>
+      <div class="mut">${normeTxt(m)?"Norme "+esc(normeTxt(m)):"Sans norme"}</div></div>
+    <div class="row">${courbeM}<div style="text-align:right"><span class="num n3" style="${st?"color:var(--hot)":""}">${esc(m.op||"")}${m.valeur}</span>
+      <span class="u">${esc(m.unite||"")}</span>${st?`<div style="color:var(--hot);font-size:12px;font-weight:700">${st==="haut"?"↑ haut":"↓ bas"}</div>`:""}</div></div></div>`;
+}
+function blocBilan(b){
+  const hors=b.marqueurs.filter(statutSang), reste=b.marqueurs.filter(m=>!statutSang(m)), a=b.analyse;
+  return `${hors.length?`<div class="u">Hors norme du labo</div>${hors.map(ligneMarqueur).join("")}`
+      :`<div class="ok">Aucune valeur hors des normes indiquées par le labo.</div>`}
+    ${reste.length?`<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:600;font-size:14px">Voir les ${reste.length} autres valeurs</summary>
+      ${reste.map(ligneMarqueur).join("")}</details>`:""}
+    ${a?`<div class="ok" style="font-size:14px;line-height:1.6;padding:14px"><b>${esc(a.resume||"")}</b>
+      ${(a.points||[]).map(p=>`<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px"><div class="u">${esc(p.titre||"")}</div>${esc(p.texte||"")}</div>`).join("")}
+      ${(a.questions||[]).length?`<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px"><div class="u">À demander à votre médecin</div>
+        <ul style="margin:4px 0 0;padding-left:18px">${a.questions.map(q=>`<li>${esc(q)}</li>`).join("")}</ul></div>`:""}</div>
+      ${a.urgence?`<div class="warn" style="font-size:14px"><b>À ne pas laisser traîner</b><br>${esc(a.urgence)}</div>`:""}`:""}
+    ${sangErreur?`<div class="warn">${esc(sangErreur)}</div>`:""}
+    <div class="row" style="margin-top:12px;gap:8px"><button class="ghost s" style="flex:1" onclick="analyserBilan('${b.id}')" ${sangOccupe?"disabled":""}>
+      ${sangOccupe?'<span class="spin">◠</span> Analyse…':a?"Refaire l'analyse":"Analyser ce bilan"}</button>
+      <button class="ghost s" onclick="supprimerBilan('${b.id}')">Supprimer</button></div>`;
+}
+function majSang(liste){S.profile.sang=liste;S.profile.sangMaj=Date.now();sauver();}
+function supprimerBilan(id){if(confirm("Supprimer ce bilan ?")){majSang(S.profile.sang.filter(b=>b.id!==id));rendre();}}
+async function analyserBilan(id){
+  const b=(S.profile.sang||[]).find(x=>x.id===id); if(!b||sangOccupe)return;
+  sangOccupe=true;sangErreur="";if(S.tab==="sante")rendre();
+  try{
+    const a=extraireJSON(await claude(`${REGLES_CONSEIL}
+
+${contexteConseil()}
+
+Analyse le bilan sanguin du ${b.date}, avec TOUTES ses valeurs :
+${b.marqueurs.map(m=>`${m.nom} ${m.op||""}${m.valeur} ${m.unite||""}${normeTxt(m)?" (norme "+normeTxt(m)+")":""}${statutSang(m)?" "+statutSang(m).toUpperCase():""}`).join("\n")}
+
+Explique ce qui sort des normes et ce qui, dans les normes, mérite attention pour elle. Relie à l'alimentation, au poids, au sport et aux compléments.
+Distingue un écart léger et banal d'un écart important. Ne commente pas les valeurs normales sans intérêt.
+Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
+{"resume":"deux phrases au plus",
+ "points":[{"titre":"marqueur ou thème","texte":"signification probable et quoi faire, trois phrases au plus"}],
+ "questions":["question précise pour le médecin"],
+ "urgence":"ce qui demande un contact médical rapide, avec le délai, ou chaîne vide"}
+Cinq points et trois questions au maximum.`,8000));
+    majSang(S.profile.sang.map(x=>x.id===id?{...x,analyse:{resume:a.resume,points:Array.isArray(a.points)?a.points.slice(0,5):[],
+      questions:Array.isArray(a.questions)?a.questions.slice(0,3):[],urgence:a.urgence}}:x));
+  }catch(e){sangErreur="Analyse impossible : "+String(e.message||e);}
+  sangOccupe=false;if(S.tab==="sante")rendre();
+}
+
+/* ---- Import : panneau hors de la vue, pour survivre aux rafraîchissements ---- */
+let imp=null;
+const MAX_PAGES=8;
+function fermerImport(){const e=document.getElementById("import");if(e)e.remove();imp=null;document.body.style.overflow="";}
+function panneau(html){
+  let e=document.getElementById("import");
+  if(!e){e=document.createElement("div");e.id="import";
+    e.style.cssText="position:fixed;inset:0;z-index:30;background:var(--bg);overflow:auto;padding:calc(16px + env(safe-area-inset-top)) 18px calc(30px + env(safe-area-inset-bottom))";
+    document.body.appendChild(e);document.body.style.overflow="hidden";}
+  e.innerHTML=`<div class="wrap"><div class="between" style="margin-bottom:12px"><b style="font-size:18px">Prise de sang</b>
+    <button class="ghost s" onclick="fermerImport()">Annuler</button></div>${html}<div id="impOut"></div></div>`;
+  e.scrollTop=0;return e;
+}
+const impMsg=t=>{const o=document.getElementById("impOut");if(o)o.innerHTML=t?`<div class="warn">${esc(t)}</div>`:"";};
+async function pagesPDF(f){
+  const pdf=await import("./lib/pdf.min.mjs");
+  pdf.GlobalWorkerOptions.workerSrc="./lib/pdf.worker.min.mjs";
+  const d=await pdf.getDocument({data:await f.arrayBuffer(),isEvalSupported:false}).promise, r=[];
+  for(let i=1;i<=d.numPages&&i<=MAX_PAGES;i++){
+    const p=await d.getPage(i), v0=p.getViewport({scale:1}), v=p.getViewport({scale:1600/Math.max(v0.width,v0.height)});
+    const c=document.createElement("canvas");c.width=v.width;c.height=v.height;
+    await p.render({canvasContext:c.getContext("2d"),viewport:v}).promise;r.push(c);}
+  if(d.numPages>MAX_PAGES)toast("Seules les "+MAX_PAGES+" premières pages sont lues");
+  return r;
+}
+function pageImage(f){return new Promise((ok,ko)=>{
+  const u=URL.createObjectURL(f), im=new Image();
+  im.onerror=()=>{URL.revokeObjectURL(u);ko(new Error("Image illisible"));};
+  im.onload=()=>{const k=Math.min(1,1600/Math.max(im.width,im.height)), c=document.createElement("canvas");
+    c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);
+    c.getContext("2d").drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);ok(c);};
+  im.src=u;});}
+async function ouvrirImportSang(files){
+  const fs=[...(files||[])]; if(!fs.length)return;
+  const moi=imp={pages:[],masque:false};
+  panneau(`<div class="mut"><span class="spin">◠</span> Ouverture du document…</div>`);
+  try{
+    for(const f of fs){
+      const r=f.type==="application/pdf"||/\.pdf$/i.test(f.name)?await pagesPDF(f):[await pageImage(f)];
+      moi.pages.push(...r);}
+    moi.pages=moi.pages.slice(0,MAX_PAGES);
+  }catch(e){if(imp===moi)impMsg(/password/i.test(String(e.name+e.message))?"Ce PDF est protégé par un mot de passe. Utilisez des captures d'écran.":"Document illisible : "+String(e.message||e));return;}
+  if(imp!==moi)return;
+  const e=panneau(`<div class="mut" style="margin-bottom:12px">Masquez votre nom, votre adresse et votre numéro de registre national avant l'envoi : activez le masquage, puis tracez un rectangle avec le doigt.</div>
+    <div class="row" style="position:sticky;top:0;background:var(--bg);padding:8px 0;z-index:2">
+      <button class="ghost s" id="btnMasque" style="flex:1" onclick="basculeMasque()">Masquer une zone</button>
+      <button class="ghost s" onclick="annulerMasque()">Annuler le dernier</button></div>
+    <div id="impPages"></div>
+    <button id="btnLire" style="width:100%;margin-top:14px" onclick="lireSang()">Lire les valeurs</button>
+    <div class="mut" style="margin-top:10px">Les pages masquées sont envoyées à l'API Anthropic avec votre clé, puis oubliées par l'app : seules les valeurs sont enregistrées.</div>`);
+  const z=e.querySelector("#impPages");
+  moi.annul=[];
+  moi.pages.forEach(c=>{c.style.cssText="width:100%;display:block;border-radius:10px;margin-top:10px;background:#fff";preparerMasque(c);z.appendChild(c);});
+}
+function basculeMasque(){imp.masque=!imp.masque;const b=document.getElementById("btnMasque");
+  b.textContent=imp.masque?"Terminer le masquage":"Masquer une zone";b.className=imp.masque?"s":"ghost s";
+  imp.pages.forEach(c=>c.style.touchAction=imp.masque?"none":"");}
+function annulerMasque(){const x=imp.annul.pop();if(x)x.c.getContext("2d").putImageData(x.img,0,0);else toast("Rien à annuler");}
+function preparerMasque(c){
+  const g=c.getContext("2d",{willReadFrequently:true}); let d=null;
+  const pos=e=>{const r=c.getBoundingClientRect();return [(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height];};
+  c.addEventListener("pointerdown",e=>{if(!imp||!imp.masque)return;e.preventDefault();try{c.setPointerCapture(e.pointerId);}catch(x){}
+    d={p:pos(e),img:g.getImageData(0,0,c.width,c.height)};});
+  c.addEventListener("pointermove",e=>{if(!d)return;const q=pos(e);g.putImageData(d.img,0,0);g.fillStyle="#000";
+    g.fillRect(Math.min(d.p[0],q[0]),Math.min(d.p[1],q[1]),Math.abs(q[0]-d.p[0]),Math.abs(q[1]-d.p[1]));d.ok=true;});
+  const fin=()=>{if(d&&d.ok){imp.annul.push({c,img:d.img});if(imp.annul.length>6)imp.annul.shift();}d=null;};
+  c.addEventListener("pointerup",fin);c.addEventListener("pointercancel",fin);
+}
+async function lireSang(){
+  const moi=imp, b=document.getElementById("btnLire");b.disabled=true;b.innerHTML='<span class="spin">◠</span> Lecture en cours…';impMsg("");
+  try{
+    const r=extraireJSON(await claude([...moi.pages.map(c=>({type:"image",source:{type:"base64",media_type:"image/jpeg",data:c.toDataURL("image/jpeg",.88).split(",")[1]}})),
+      {type:"text",text:`Ces images sont les pages d'un rapport de laboratoire. Recopie les résultats chiffrés, sans rien interpréter.
+- Seulement la colonne du résultat ACTUEL, jamais les résultats antérieurs.
+- Ne devine pas : si un chiffre est illisible, mets "valeur":null.
+- "op" vaut "<" ou ">" si le résultat est imprimé ainsi, sinon "".
+- "min" et "max" : normes imprimées pour cette ligne, null si absentes. Si elles dépendent du sexe ou de l'âge : ${S.profile.sexe==="H"?"homme":"femme"}, ${S.profile.age} ans.
+- "cle" : nom court standard en minuscules, sans accent, stable d'un labo à l'autre (ex. : glucose, hba1c, cholesterol_total, ldl, hdl, triglycerides, creatinine, egfr, uree, asat, alat, ggt, ck, crp, ferritine, fer, tsh, vitamine_d, vitamine_b12, hemoglobine, leucocytes, plaquettes, testosterone, psa). Distingue sang et urine, pourcentages et valeurs absolues.
+- N'indique ni nom, ni adresse, ni numéro de la personne.
+Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
+{"date":"AAAA-MM-JJ de la prise de sang, ou chaîne vide","marqueurs":[{"cle":"ldl","nom":"Cholestérol LDL","op":"","valeur":112,"unite":"mg/dL","min":null,"max":115}]}`}],16000));
+    if(imp!==moi)return;
+    const ms=(Array.isArray(r.marqueurs)?r.marqueurs:[]).filter(m=>m&&m.nom).map(m=>({cle:String(m.cle||""),nom:String(m.nom),op:/^[<>]$/.test(m.op)?m.op:"",
+      valeur:nombre(m.valeur),unite:String(m.unite||""),min:nombre(m.min),max:nombre(m.max)}));
+    if(!ms.length)throw new Error("aucune valeur trouvée. Essayez une photo plus nette, bien à plat.");
+    moi.pages=[];moi.annul=[];moi.ms=ms;moi.date=/^\d{4}-\d{2}-\d{2}$/.test(r.date)?r.date:"";verifierSang();
+  }catch(e){if(imp===moi){impMsg("Lecture impossible : "+String(e.message||e));b.disabled=false;b.textContent="Réessayer";}}
+}
+function verifierSang(){
+  const ch=(i,k,v,l)=>`<label><span>${l}</span><input ${k==="unite"?"":'inputmode="decimal"'} value="${esc(v??"")}" oninput="imp.ms[${i}].${k}=${k==="unite"?"this.value":"nombre(this.value)"}" style="padding:8px"></label>`;
+  panneau(`<div class="ok" style="margin:0 0 14px">Comparez avec votre rapport et corrigez si besoin : l'analyse repose sur ces chiffres.</div>
+    <div class="grid2"><label><span>Date de la prise de sang</span><input type="date" id="sgDate" value="${esc(imp.date)}" max="${aujourdhui()}"></label>
+      <label><span>À jeun</span><select id="sgJeun"><option value="">Je ne sais plus</option><option value="oui">Oui</option><option value="non">Non</option></select></label></div>
+    <label style="display:block;margin-top:10px"><span>Sport intense dans les 48 h avant</span><select id="sgEffort"><option value="">Je ne sais plus</option><option value="oui">Oui</option><option value="non">Non</option></select></label>
+    ${imp.ms.map((m,i)=>`<div class="card" style="margin-top:12px;padding:12px;${m.valeur==null?"border-color:var(--hot)":""}">
+      <div class="between"><b>${esc(m.nom)}${m.op?" ("+esc(m.op)+")":""}</b><button class="icon" onclick="imp.date=document.getElementById('sgDate').value;garderChoix();imp.ms.splice(${i},1);verifierSang()" aria-label="Retirer">✕</button></div>
+      <div style="display:grid;grid-template-columns:1.1fr 1.2fr 1fr 1fr;gap:6px">${ch(i,"valeur",m.valeur,"Valeur")}${ch(i,"unite",m.unite,"Unité")}${ch(i,"min",m.min,"Min")}${ch(i,"max",m.max,"Max")}</div></div>`).join("")}
+    <button style="width:100%;margin-top:16px" onclick="validerSang()">Enregistrer et analyser</button>`);
+  document.getElementById("sgJeun").value=imp.jeun||"";document.getElementById("sgEffort").value=imp.effort||"";
+}
+function garderChoix(){imp.jeun=document.getElementById("sgJeun").value;imp.effort=document.getElementById("sgEffort").value;}
+function validerSang(){
+  garderChoix(); const date=document.getElementById("sgDate").value;
+  if(!date||date>aujourdhui()){impMsg("Indiquez la date de la prise de sang.");return;}
+  const ms=imp.ms.filter(m=>m.valeur!=null); if(!ms.length){impMsg("Aucune valeur à enregistrer.");return;}
+  if((S.profile.sang||[]).some(b=>b.date===date)&&!confirm("Un bilan existe déjà à cette date. Le remplacer ?"))return;
+  const id="b"+Date.now();
+  majSang((S.profile.sang||[]).filter(b=>b.date!==date).concat([{id,date,jeun:imp.jeun,effort:imp.effort,marqueurs:ms}]));
+  fermerImport();S.tab="sante";rendre();toast("Bilan enregistré");analyserBilan(id);
+}
 
 /* ---------- Connexion de l'Apple Watch ---------- */
 const MODELE_MONTRE=["actives","repos","pas","exercice","coeur","vfc","vo2"]
@@ -1752,7 +1963,7 @@ function vProfil(){
       <textarea rows="3" oninput="setProfil('santeCtx',this.value)" placeholder="Ex. : allergie, médicament et dose, genou fragile…"
         style="width:100%;font-family:var(--sans);font-size:15px;background:var(--raise);color:var(--txt);border:1px solid var(--line);border-radius:12px;padding:11px">${esc(p.santeCtx||"")}</textarea></label>
     <div style="margin-top:12px">${sel("conseilAuto","Analyse automatique",[["oui","Une fois par jour, à l'ouverture"],["non","Seulement sur demande"]])}</div>
-    <div class="mut" style="margin-top:10px">Vos données des 14 derniers jours et ce texte sont envoyés à l'API Anthropic avec votre clé.</div></div>
+    <div class="mut" style="margin-top:10px">Vos données des 14 derniers jours, vos prises de sang et ce texte sont envoyés à l'API Anthropic avec votre clé.</div></div>
 
   <div class="card"><div class="t">Analyse des repas</div>
     <label><span>Clé API Anthropic — reste sur cet appareil</span>
