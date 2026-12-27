@@ -249,7 +249,7 @@ const EXOS=[
 ["kb-swing","Kettlebell swing","Cardio",7.5],["corde","Corde à sauter","Cardio",11]];
 const GROUPES=["Jambes","Pectoraux","Dos","Épaules","Biceps","Triceps","Gainage","Cardio"];const MOMENTS=["Petit-déjeuner","Déjeuner","Dîner","Collation"];
 const JOURS=["L","M","M","J","V","S","D"];
-const VERSION="2026.08.02-11";
+const VERSION="2026.12.27-12";
 
 const BADGES=[
  {id:"start",em:"🌱",lab:"Premier jour",test:s=>s.joursSuivis>=1},
@@ -480,6 +480,22 @@ function fusionnerDistant(t,lignes){
   return n;
 }
 
+/* ---- Apple Watch : table « montre », remplie par le raccourci iOS ----
+   La montre complète le journal ; une valeur saisie à la main reste prioritaire. */
+let MONTRE={etat:"",dernier:0};
+async function recevoirMontre(){
+  let l;
+  try{l=await sbREST("montre",{query:"?select=date,donnees,maj&order=date.desc&limit=400"});}
+  catch(e){MONTRE.etat=/HTTP 404|PGRST205|42P01/.test(String(e.message))?"absente":"erreur";return 0;}
+  let n=0; MONTRE.etat=l.length?"ok":"vide";
+  l.forEach(r=>{
+    MONTRE.dernier=Math.max(MONTRE.dernier,new Date(r.maj).getTime()||0);
+    const j=jourData(r.date), s=j.sante=j.sante||{}, man=s._man||{}; let ch=false;
+    Object.entries(r.donnees||{}).forEach(([k,v])=>{if(!man[k]&&s[k]!==v){s[k]=v;ch=true;}});
+    if(ch){touche(j);n++;}
+  });
+  return n;
+}
 let tSync=null;
 function planifierSync(){clearTimeout(tSync);tSync=setTimeout(()=>synchroniser(true),4000);}
 async function synchroniser(silencieux){
@@ -495,10 +511,12 @@ async function synchroniser(silencieux){
       const l=await sbREST(t,{query:"?select=*"});
       recus+=fusionnerDistant(t,l);
     }
+    const nMontre=await recevoirMontre();
     await dbSet("core",{profile:S.profile,mesures:S.mesures,perfs:S.perfs,courses:S.courses,listeFusion:S.listeFusion,coach:S.coach});
     await dbSet("journal",S.journal);
     SYNC={etat:"ok",msg:"À jour",dernier:Date.now()};
-    if(recus&&!silencieux)rendre(); else majBandeauSync();
+    const saisie=/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||"");
+    if((recus&&!silencieux)||(!saisie&&(S.tab==="sante"||(nMontre&&S.tab==="bilan"))))rendre(); else majBandeauSync();
     if(!silencieux)toast("Synchronisé");
   }catch(e){
     SYNC={...SYNC,etat:"erreur",msg:String(e.message||e).slice(0,90)};
@@ -564,7 +582,7 @@ function rendre(){
     `<button class="${S.tab===id?"on":""}" onclick="go('${id}')">
        <svg viewBox="0 0 24 24"><path d="${d}"/></svg><span>${l}</span></button>`).join("");
   const dn=document.getElementById("datenav");
-  dn.innerHTML=(S.tab==="bilan"||S.tab==="repas"||S.tab==="sport")?`<div class="between" style="padding:2px 0 6px">
+  dn.innerHTML=(S.tab==="bilan"||S.tab==="repas"||S.tab==="sport"||S.tab==="sante")?`<div class="between" style="padding:2px 0 6px">
       <button class="icon" onclick="chJour(-1)" aria-label="Jour précédent">‹</button>
       <div style="font-weight:700;text-transform:capitalize;font-size:14px">
         ${S.jour===aujourdhui()?"Aujourd'hui":dateFr(S.jour,{weekday:"long",day:"numeric",month:"short"})}</div>
@@ -1482,12 +1500,7 @@ function vSante(){
       <input type="number" inputmode="decimal" step="0.1" value="${s[k]??""}" oninput="setSante('${k}',this.value)"></label>`).join("")}</div>
     ${s.kcalTotales?`<div class="ok">La dépense mesurée remplace l'estimation théorique dans le bilan du jour.</div>`:""}</div>
 
-  <div class="card"><div class="t">Où trouver les chiffres</div>
-    <ol style="margin:0;padding-left:20px;font-size:14px;color:#C6D8D8;line-height:1.7">
-      <li>Santé → Résumé → Activité : calories actives, totales, pas, minutes d'exercice.</li>
-      <li>Santé → Parcourir → Cœur : FC de repos, variabilité, VO₂ max.</li>
-      <li>Un raccourci iOS peut lire ces valeurs le soir et vous les afficher en notification.</li></ol>
-    <div class="mut" style="margin-top:12px">Une page web ne peut pas lire HealthKit : la saisie reste manuelle.</div></div>
+  ${carteMontre()}
 
   <div class="card"><div class="t">Lire ces signaux</div>
     <div style="font-size:14px;color:#C6D8D8;line-height:1.6">
@@ -1495,7 +1508,54 @@ function vSante(){
         fatigue accumulée. Allégez la séance suivante plutôt que de forcer.</p>
       <p style="margin:0">Le VO₂ max bouge lentement — jugez sur deux à trois mois.</p></div></div>`;
 }
-function setSante(k,v){const j=jourData();j.sante=j.sante||{};j.sante[k]=v===""?null:Number(v);sauver();}
+function setSante(k,v){const j=jourData();j.sante=j.sante||{};const m={...(j.sante._man||{})};
+  if(v===""){delete m[k];j.sante[k]=null;}else{m[k]=true;j.sante[k]=Number(v);}
+  j.sante._man=m;touche(j);sauver();}
+
+/* ---------- Connexion de l'Apple Watch ---------- */
+const MODELE_MONTRE=["actives","repos","pas","exercice","coeur","vfc","vo2"]
+  .map((k,i)=>`@${k}\nVALEUR${i+1}\nDEBUT${i+1}`).join("\n")+"\n@sommeil\nVALEUR8\nDEBUT8\nFIN8";
+let CLE_MONTRE="", guideMontre=false;
+function copier(t){(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject())
+  .then(()=>toast("Copié")).catch(()=>toast("Copie impossible"));}
+async function creerCleMontre(){
+  if(!confirm("Créer une clé ? Si un raccourci utilise déjà une clé, il faudra la remplacer."))return;
+  try{
+    const jeton=await sbJeton(); if(!jeton)throw new Error("Reconnectez-vous dans les réglages.");
+    const r=await fetch(sbBase()+"/rest/v1/rpc/montre_creer_cle",{method:"POST",body:"{}",
+      headers:{"apikey":S.profile.sbKey,"authorization":"Bearer "+jeton,"content-type":"application/json"}});
+    if(r.status===404)throw new Error("Exécutez d'abord le script montre-supabase.sql dans Supabase.");
+    if(!r.ok)throw new Error("HTTP "+r.status);
+    CLE_MONTRE=await r.json(); guideMontre=true; rendre();
+  }catch(e){const o=document.getElementById("montreOut");
+    if(o)o.innerHTML=`<div class="warn">${esc(String(e.message||e))}</div>`;}
+}
+function carteMontre(){
+  if(!sbActif()||!AUTH)return `<div class="card"><div class="t">Apple Watch</div>
+    <div class="mut">Connectez-vous à Supabase dans les réglages pour recevoir les données de la montre.</div></div>`;
+  const cp=(l,js)=>`<button class="ghost s" style="margin:6px 6px 6px 0" onclick="${js}">Copier ${l}</button>`;
+  const etat=MONTRE.dernier
+    ? `Dernière réception : ${new Date(MONTRE.dernier).toLocaleString("fr-BE",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})}.`
+    : MONTRE.etat==="absente"?"Script Supabase non encore exécuté.":"Aucune donnée reçue pour l'instant.";
+  return `<div class="card"><div class="t">Apple Watch</div>
+    <div class="mut">${etat} Une valeur saisie à la main reste prioritaire ; effacez-la pour reprendre celle de la montre.</div>
+    <div style="margin-top:12px"><button class="ghost s" onclick="guideMontre=!guideMontre;rendre()">${guideMontre?"Masquer":"Afficher"} l'installation</button></div>
+    ${guideMontre?`<ol style="margin:14px 0 0;padding-left:20px;font-size:14px;color:#C6D8D8;line-height:1.65">
+      <li><b>Clé.</b> Elle permet seulement d'envoyer des données, pas de les lire.<br>
+        ${CLE_MONTRE?`${cp("la clé","copier(CLE_MONTRE)")}<br><span class="mut">Affichée une seule fois : collez-la dans le raccourci avant de fermer l'app.</span>`
+          :`<button class="s" style="margin:6px 0" onclick="creerCleMontre()">Créer la clé</button>`}<div id="montreOut"></div></li>
+      <li><b>Raccourcis → +.</b> Ajoutez 8 fois l'action de recherche d'échantillons de santé, dans cet ordre :
+        1 énergie active, 2 énergie au repos, 3 pas, 4 minutes d'exercice, 5 fréquence cardiaque au repos,
+        6 variabilité de la fréquence cardiaque, 7 VO₂ max, 8 sommeil.<br>
+        Pour chacune : date de début « dans les 4 derniers jours », sans limite. Pour 1 à 7 : grouper par jour.</li>
+      <li><b>Action Texte.</b> Collez le modèle, puis remplacez chaque mot en majuscules par la variable de l'action
+        du même numéro : VALEUR = Valeur, DEBUT = Date de début, FIN = Date de fin.<br>${cp("le modèle","copier(MODELE_MONTRE)")}</li>
+      <li><b>Action Obtenir le contenu de l'URL.</b> Méthode POST.<br>${cp("l'adresse","copier(sbBase()+'/rest/v1/rpc/montre_recevoir')")}<br>
+        En-tête <code>apikey</code> : la clé publique Supabase.<br>${cp("la clé publique","copier(S.profile.sbKey)")}<br>
+        Corps JSON, deux champs texte : <code>p_cle</code> = la clé du point 1, <code>p_texte</code> = le Texte.</li>
+      <li><b>Action Afficher le résultat</b>, puis lancez le raccourci et autorisez l'accès à Santé.
+        Vous devez lire « Montre synchronisée ».</li></ol>`:""}</div>`;
+}
 
 /* ================================================================
    10. VUE — RÉGLAGES

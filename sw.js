@@ -1,7 +1,7 @@
 /* Service worker minimal — met le carnet en cache pour l'usage hors-ligne.
    À déposer à côté de carnet.html (renommé index.html) sur GitHub Pages.
    Changez CACHE à chaque nouvelle version pour forcer la mise à jour. */
-const CACHE = "carnet-v11";
+const CACHE = "carnet-v12";
 const FICHIERS = ["./", "./index.html"];
 
 self.addEventListener("install", (e) => {
@@ -18,7 +18,7 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   // Les appels à l'API passent toujours par le réseau, jamais par le cache.
-  if (url.hostname.endsWith("anthropic.com")) return;
+  if (url.hostname.endsWith("anthropic.com") || url.hostname.endsWith("supabase.co")) return;
   e.respondWith(
     fetch(e.request)
       .then((r) => {
