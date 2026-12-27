@@ -249,7 +249,7 @@ const EXOS=[
 ["kb-swing","Kettlebell swing","Cardio",7.5],["corde","Corde à sauter","Cardio",11]];
 const GROUPES=["Jambes","Pectoraux","Dos","Épaules","Biceps","Triceps","Gainage","Cardio"];const MOMENTS=["Petit-déjeuner","Déjeuner","Dîner","Collation"];
 const JOURS=["L","M","M","J","V","S","D"];
-const VERSION="2026.12.27-12";
+const VERSION="2026.12.27-13";
 
 const BADGES=[
  {id:"start",em:"🌱",lab:"Premier jour",test:s=>s.joursSuivis>=1},
@@ -283,13 +283,13 @@ function dbSet(k,v){return new Promise(ok=>{ if(!db)return ok();
 
 const DEFAUT={sexe:"H",age:40,taille:178,activite:1.375,objectif:"perte",rythme:.5,poidsCible:78,
               niveau:2,jours:3,materiel:["salle"],cle:"",modele:"claude-sonnet-5",
-              doseWhey:30,doseCreatine:5,vus:[],sbUrl:"",sbKey:""};
+              doseWhey:30,doseCreatine:5,santeCtx:"",conseilAuto:"oui",vus:[],sbUrl:"",sbKey:""};
 let AUTH=null;                              // {access_token, refresh_token, expires_at, user_id, email}
 let SYNC={etat:"off",msg:"",dernier:0};     // off | ok | occupe | erreur
-let S={profile:{...DEFAUT},mesures:[],journal:{},perfs:{},courses:[],listeFusion:[],coach:null,jour:aujourdhui(),tab:"bilan",sousOnglet:"mesures"};
+let S={profile:{...DEFAUT},mesures:[],journal:{},perfs:{},courses:[],listeFusion:[],coach:null,conseil:null,jour:aujourdhui(),tab:"bilan",sousOnglet:"mesures"};
 let tSave=null;
 function sauver(){clearTimeout(tSave);tSave=setTimeout(async()=>{
-  await dbSet("core",{profile:S.profile,mesures:S.mesures,perfs:S.perfs,courses:S.courses,listeFusion:S.listeFusion,coach:S.coach});
+  await dbSet("core",{profile:S.profile,mesures:S.mesures,perfs:S.perfs,courses:S.courses,listeFusion:S.listeFusion,coach:S.coach,conseil:S.conseil});
   await dbSet("journal",S.journal);
   planifierSync();},250);}
 /* Horodatage local : sert d'arbitre face au champ maj distant. */
@@ -437,7 +437,7 @@ const CH_MES=["poids","ventre","hanches","cou","poitrine","bras","cuisse"];
 function versDistant(){
   const u=AUTH.user_id;
   return {
-    profil:[{user_id:u,donnees:S.profile}],
+    profil:[{user_id:u,donnees:{...S.profile,cle:undefined}}],
     mesures:S.mesures.map(m=>{const o={user_id:u,date:m.date};CH_MES.forEach(k=>o[k]=m[k]??null);return o;}),
     journal:Object.keys(S.journal).map(d=>({user_id:u,date:d,
       repas:S.journal[d].repas||[],seances:S.journal[d].seances||[],
@@ -512,12 +512,13 @@ async function synchroniser(silencieux){
       recus+=fusionnerDistant(t,l);
     }
     const nMontre=await recevoirMontre();
-    await dbSet("core",{profile:S.profile,mesures:S.mesures,perfs:S.perfs,courses:S.courses,listeFusion:S.listeFusion,coach:S.coach});
+    await dbSet("core",{profile:S.profile,mesures:S.mesures,perfs:S.perfs,courses:S.courses,listeFusion:S.listeFusion,coach:S.coach,conseil:S.conseil});
     await dbSet("journal",S.journal);
     SYNC={etat:"ok",msg:"À jour",dernier:Date.now()};
     const saisie=/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||"");
     if((recus&&!silencieux)||(!saisie&&(S.tab==="sante"||(nMontre&&S.tab==="bilan"))))rendre(); else majBandeauSync();
     if(!silencieux)toast("Synchronisé");
+    conseilAuto();
   }catch(e){
     SYNC={...SYNC,etat:"erreur",msg:String(e.message||e).slice(0,90)};
     majBandeauSync(); if(!silencieux)toast("Échec de la synchronisation");
@@ -532,10 +533,17 @@ function majBandeauSync(){
   el.innerHTML=`<span style="color:${c}">●</span> <span class="mut">${esc(t)}</span>`;
 }
 
+/* La dépense de la montre ne vaut que si elle a été portée presque toute la journée
+   (énergie au repos >= 80 % du métabolisme de base). Une saisie manuelle est toujours prise. */
+function depenseMesuree(j,o){
+  const s=(j&&j.sante)||{}; if(!s.kcalTotales)return null;
+  if((s._man||{}).kcalTotales||!s.kcalRepos)return s.kcalTotales;
+  return s.kcalRepos>=.8*o.mb?s.kcalTotales:null;
+}
 function bilanJour(k){
   const j=jourData(k||S.jour),o=cible();
   const apports=somme(j.repas,"kcal"), sport=somme(j.seances,"kcal");
-  const depense=(j.sante&&j.sante.kcalTotales)?j.sante.kcalTotales:o.base+sport;
+  const depense=depenseMesuree(j,o)||o.base+sport;
   return {apports,sport,depense,o,solde:apports-depense};
 }
 /* --- tendance du poids : moyenne mobile 7 jours, écarts, ancienneté --- */
@@ -680,6 +688,8 @@ function vBilan(){
     <div class="mut" style="margin-top:6px">${400-s.dansNiveau} points avant le niveau ${s.niveau+1}</div>
   <div style="margin-top:16px">${bande()}</div>
   </div>
+
+  ${carteConseil()}
 
   ${cartePoids()}
 
@@ -1093,6 +1103,157 @@ function vSport(){
         <button id="btnLibre" onclick="estimerSeance()" style="flex:1">Estimer les calories</button></div>
       <div id="libreOut"></div></div>`;
 }
+/* ================================================================
+   CONSEILLER QUOTIDIEN
+   1. alertes : règles locales, gratuites, recalculées à chaque affichage ;
+   2. conseils : un appel à Claude par jour, à l'ouverture de l'app.
+   ================================================================ */
+const moyenne=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
+/* valeurs d'une mesure de la montre, de la plus récente à la plus ancienne */
+function serieSante(k,de,nb){const r=[];for(let i=de;i<de+nb;i++){
+  const v=((S.journal[decale(aujourdhui(),-i)]||{}).sante||{})[k]; if(v)r.push(v);} return r;}
+function alertesLocales(){
+  const a=[], o=cible(), t=tendance(), p=S.profile;
+  const add=(n,titre,texte)=>a.push({n,titre,texte});
+  // cœur : comparaison à votre propre référence, pas à une norme générale
+  const fc=serieSante("fcRepos",0,2)[0], fcRef=serieSante("fcRepos",2,21);
+  if(fc>=100)add(2,"FC de repos très élevée",`${rd(fc)} bpm. Reprenez la mesure au calme. Si elle reste au-dessus de 100, voyez un médecin rapidement ; avec douleur thoracique, essoufflement ou malaise, appelez le 112.`);
+  else if(fc&&fcRef.length>=5&&fc>=moyenne(fcRef)+7)
+    add(1,"FC de repos en hausse",`${rd(fc)} bpm contre ${rd(moyenne(fcRef))} d'habitude. Souvent fatigue, alcool, stress ou infection qui démarre : séance légère ou repos aujourd'hui.`);
+  const v=serieSante("vfc",0,3), vRef=serieSante("vfc",3,21);
+  if(v.length>=2&&vRef.length>=5&&moyenne(v)<=.75*moyenne(vRef))
+    add(1,"Récupération en baisse",`Variabilité cardiaque à ${rd(moyenne(v))} ms contre ${rd(moyenne(vRef))} d'habitude. Allégez l'entraînement un ou deux jours.`);
+  const so=serieSante("sommeil",0,4);
+  if(so.length>=3&&moyenne(so)<6)
+    add(1,"Dette de sommeil",`${rd(moyenne(so),1)} h par nuit en moyenne sur ${so.length} nuits. Visez au moins 7 h : le manque de sommeil augmente la faim et ralentit la récupération.`);
+  // poids
+  if(t&&t.anciennete<=10&&t.d7!=null&&t.d7<=-.01*t.poids&&p.objectif!=="maintien")
+    add(1,"Perte de poids trop rapide",`${t.d7} kg sur 7 jours, plus de 1 % de votre poids. Remontez vers votre cible de ${o.cible} kcal pour préserver le muscle.`);
+  if(!t||t.anciennete>10)add(0,"Pesée à refaire",t
+    ?`La dernière date d'il y a ${t.anciennete} jours. Vos cibles et l'analyse reposent dessus.`:"Sans poids, les cibles sont théoriques.");
+  // assiette : journées terminées et renseignées
+  const js=[];for(let i=1;i<=7;i++){const j=S.journal[decale(aujourdhui(),-i)];if(j&&j.repas&&j.repas.length)js.push(j);}
+  const d=js.slice(0,3);
+  if(d.length===3){
+    const k=moyenne(d.map(j=>somme(j.repas,"kcal"))), pr=moyenne(d.map(j=>somme(j.repas,"p")));
+    if(k<.72*o.cible)add(1,"Apports trop bas",`${rd(k)} kcal en moyenne sur vos 3 dernières journées notées, pour ${o.cible} visées. Mangez davantage, ou complétez le journal s'il est incomplet.`);
+    else if(pr<.7*o.prot)add(0,"Protéines insuffisantes",`${rd(pr)} g par jour en moyenne, pour ${o.prot} visés.`);
+  }
+  return a.sort((x,y)=>y.n-x.n);
+}
+function contexteConseil(){
+  const L=[];
+  for(let i=0;i<14;i++){
+    const k=decale(aujourdhui(),-i), j=S.journal[k]; if(!j)continue;
+    const s=j.sante||{}, x=[], u=(c,l,un)=>{if(s[c])x.push(l+" "+rd(s[c],1)+un);};
+    if((j.repas||[]).length)x.push(`repas ${rd(somme(j.repas,"kcal"))} kcal, P ${rd(somme(j.repas,"p"))} G ${rd(somme(j.repas,"g"))} L ${rd(somme(j.repas,"l"))} g`
+      +(i<4?` [${j.repas.map(r=>(r.moment?r.moment+" : ":"")+r.nom).join(" ; ").slice(0,500)}]`:""));
+    if((j.seances||[]).length)x.push("séances "+j.seances.map(q=>q.nom+" "+q.min+" min").join(", "));
+    u("pas","pas","");u("kcalActives","énergie active"," kcal");u("exercice","exercice"," min");u("fcRepos","FC repos"," bpm");
+    u("vfc","VFC"," ms");u("sommeil","sommeil"," h");u("vo2","VO2max","");
+    if(j.creatine)x.push("créatine "+j.creatine+" g");
+    if(x.length)L.push((i?k:k+" (aujourd'hui, journée EN COURS)")+" : "+x.join(" | "));
+  }
+  return contexteCoach()+`
+
+SANTÉ SIGNALÉE PAR LA PERSONNE
+${S.profile.santeCtx||"Rien de renseigné."}
+
+14 DERNIERS JOURS (une donnée absente n'est pas un zéro : montre non portée ou journal non rempli)
+${L.join("\n")||"Aucune donnée."}
+
+ALERTES DÉJÀ AFFICHÉES PAR L'APP (ne les répète pas mot pour mot, donne la suite à y apporter)
+${alertesLocales().map(a=>a.titre+" : "+a.texte).join("\n")||"Aucune."}`;
+}
+const REGLES_CONSEIL=`Tu es le conseiller santé personnel de cette personne : médecine générale préventive, nutrition, sommeil, entraînement.
+Tu parles français, tu la vouvoies, tu es direct, concret et chiffré. Elle sait que tu n'es pas médecin : ne le rappelle pas, donne ton avis.
+Règles :
+- Appuie chaque conseil sur ses données. Si elles sont trop maigres, dis ce qui manque au lieu d'inventer. Ne tire aucune conclusion d'une journée en cours ou d'une donnée absente.
+- Compare les mesures de la montre à sa propre moyenne ; une valeur isolée ne prouve rien.
+- Donne l'explication la plus probable et ce qu'il faut faire. N'affirme pas une maladie comme certaine.
+- Tiens compte de ses traitements, allergies et antécédents. Ne propose jamais de commencer, d'arrêter ou de changer la dose d'un médicament prescrit : dis-lui quoi demander à son médecin ou pharmacien.
+- Ne conseille ni jeûne prolongé, ni apports sous sa cible calorique, ni compensation d'un excès par le sport.
+- Si quelque chose justifie une consultation, dis-le clairement, avec le délai et le motif. En cas de signe d'urgence (douleur thoracique, essoufflement au repos, malaise, faiblesse ou trouble de la parole soudains, idées suicidaires), commence par dire d'appeler le 112.`;
+let conseilEnCours=false, conseilErreur="", conseilEssai=0, reponseQ="";
+function assezDeDonnees(){
+  for(let i=0;i<14;i++){const j=S.journal[decale(aujourdhui(),-i)];
+    if(j&&(!vide(j)||Object.keys(j.sante||{}).some(k=>k!=="_man"&&j.sante[k])))return true;}
+  const t=tendance(); return !!(t&&t.anciennete<14);
+}
+/* Une seule analyse automatique par jour ; en cas d'échec, nouvel essai au plus tôt une heure après. */
+function conseilAuto(){
+  if(S.profile.conseilAuto==="non"||!S.profile.cle||!navigator.onLine||document.hidden)return;
+  if((S.conseil&&S.conseil.jour===aujourdhui())||Date.now()-conseilEssai<36e5||!assezDeDonnees())return;
+  appelerConseil();
+}
+async function appelerConseil(){
+  if(conseilEnCours)return;
+  conseilEnCours=true;conseilErreur="";conseilEssai=Date.now();majConseil();
+  try{
+    const prec=((S.conseil||{}).precedents||[]).slice(0,5);
+    const c=extraireJSON(await claude(`${REGLES_CONSEIL}
+
+${contexteConseil()}
+
+PRIORITÉS DÉJÀ DONNÉES CES DERNIERS JOURS (varie, sauf si le problème persiste) : ${prec.join(" / ")||"aucune"}
+
+Fais le point du jour. Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
+{"bilan":"une ou deux phrases sur son état général",
+ "priorite":"LA chose à faire aujourd'hui, concrète",
+ "conseils":[{"theme":"Alimentation|Sommeil|Entraînement|Récupération|Santé","texte":"une ou deux phrases chiffrées"}],
+ "medecin":"motif, délai et question à poser, ou chaîne vide si rien ne le justifie"}
+Trois conseils au maximum.`,6000));
+    if(!c.bilan&&!c.priorite)throw new Error("Réponse illisible");
+    S.conseil={jour:aujourdhui(),heure:new Date().toLocaleTimeString("fr-BE",{hour:"2-digit",minute:"2-digit"}),
+      bilan:c.bilan,priorite:c.priorite,conseils:(Array.isArray(c.conseils)?c.conseils:[]).slice(0,3),medecin:c.medecin,
+      precedents:[c.priorite].concat(prec).filter(Boolean).slice(0,5)};
+    sauver();
+  }catch(e){conseilErreur=String(e.message||e);}
+  conseilEnCours=false;majConseil();
+}
+async function demanderConseil(){
+  const el=document.getElementById("qSante"), q=((el&&el.value)||"").trim(); if(!q){toast("Écrivez votre question");return;}
+  const b=document.getElementById("btnQ");b.disabled=true;b.innerHTML='<span class="spin">◠</span>';
+  try{
+    reponseQ=await claude(`${REGLES_CONSEIL}
+
+${contexteConseil()}
+
+SA QUESTION : ${q}
+
+Réponds en 150 mots au maximum, en texte simple sans Markdown, en commençant par la réponse.
+S'il te manque une information décisive (depuis quand, intensité, autre symptôme), pose une seule question à la fin.`,4000);
+  }catch(e){reponseQ="Échec : "+String(e.message||e);}
+  const o=document.getElementById("repSante"); if(o)o.innerHTML=blocReponse();
+  const b2=document.getElementById("btnQ"); if(b2){b2.disabled=false;b2.textContent="Demander";}
+}
+const blocReponse=()=>reponseQ?`<div class="ok" style="font-size:14px;line-height:1.6;white-space:pre-wrap">${esc(reponseQ)}</div>`:"";
+function majConseil(){const e=document.getElementById("conseil"); if(e)e.innerHTML=corpsConseil();}
+function corpsConseil(){
+  const c=S.conseil, al=alertesLocales(), frais=c&&c.jour===aujourdhui();
+  const coul=["background:var(--raise);color:var(--txt)","","background:#5A1F1A;color:#FFD9D0"];
+  return `<div class="between"><div class="t" style="margin:0">Conseiller santé</div>
+      <div class="mut">${c?(frais?"aujourd'hui "+esc(c.heure):esc(dateFr(c.jour,{day:"numeric",month:"short"}))):""}</div></div>
+    ${al.map(a=>`<div class="warn" style="${coul[a.n]}"><b>${esc(a.titre)}</b><br>${esc(a.texte)}</div>`).join("")}
+    ${c?`<div style="font-size:14px;line-height:1.6;margin-top:12px${frais?"":";opacity:.6"}">
+      <div>${esc(c.bilan||"")}</div>
+      ${c.priorite?`<div class="ok" style="font-size:14px"><b style="color:var(--out)">Priorité du jour</b><br>${esc(c.priorite)}</div>`:""}
+      ${c.conseils.map(x=>`<div style="padding:10px 0;border-top:1px solid var(--line);margin-top:10px">
+        <div class="u">${esc(x.theme||"")}</div>${esc(x.texte||"")}</div>`).join("")}
+      ${c.medecin?`<div class="warn" style="font-size:14px"><b>À voir avec votre médecin</b><br>${esc(c.medecin)}</div>`:""}</div>`:""}
+    ${conseilErreur?`<div class="warn">${esc(conseilErreur)}</div>`:""}
+    ${S.profile.cle?`<button class="ghost s" style="width:100%;margin-top:12px" onclick="appelerConseil()" ${conseilEnCours?"disabled":""}>
+      ${conseilEnCours?'<span class="spin">◠</span> Analyse en cours…':c?"Refaire l'analyse":"Lancer l'analyse"}</button>`
+      :`<div class="mut" style="margin-top:12px">Ajoutez votre clé Anthropic dans les réglages pour recevoir des conseils.</div>`}`;
+}
+function carteConseil(){
+  return `<div class="card"><div id="conseil">${corpsConseil()}</div>
+    ${S.profile.cle?`<div class="line row" style="margin-top:14px;padding-top:14px">
+      <input id="qSante" placeholder="Une question, un symptôme ?" style="flex:1;min-width:0;font-family:var(--sans)">
+      <button id="btnQ" onclick="demanderConseil()">Demander</button></div>
+      <div id="repSante">${blocReponse()}</div>`:""}</div>`;
+}
+
 /* ---------- Coach ---------- */
 function contexteCoach(){
   const p=S.profile, t=tendance(), o=cible();
@@ -1498,7 +1659,9 @@ function vSante(){
   return `<div class="card"><div class="t">Données de la montre — ${dateFr(S.jour,{day:"numeric",month:"long"})}</div>
     <div class="grid2">${ch.map(([k,l,u])=>`<label><span>${l}${u?" ("+u+")":""}</span>
       <input type="number" inputmode="decimal" step="0.1" value="${s[k]??""}" oninput="setSante('${k}',this.value)"></label>`).join("")}</div>
-    ${s.kcalTotales?`<div class="ok">La dépense mesurée remplace l'estimation théorique dans le bilan du jour.</div>`:""}</div>
+    ${!s.kcalTotales?"":depenseMesuree({sante:s},cible())
+      ?`<div class="ok">La dépense mesurée remplace l'estimation théorique dans le bilan du jour.</div>`
+      :`<div class="ok">Montre portée une partie de la journée seulement : le bilan garde l'estimation théorique.</div>`}</div>
 
   ${carteMontre()}
 
@@ -1583,6 +1746,13 @@ function vProfil(){
 
   <div class="card"><div class="t">Compléments</div><div class="grid2">
     ${num("doseWhey","Dose de whey","g")}${num("doseCreatine","Dose de créatine","g")}</div></div>
+
+  <div class="card"><div class="t">Conseiller santé</div>
+    <label><span>À prendre en compte : traitements, allergies, antécédents, blessures</span>
+      <textarea rows="3" oninput="setProfil('santeCtx',this.value)" placeholder="Ex. : allergie, médicament et dose, genou fragile…"
+        style="width:100%;font-family:var(--sans);font-size:15px;background:var(--raise);color:var(--txt);border:1px solid var(--line);border-radius:12px;padding:11px">${esc(p.santeCtx||"")}</textarea></label>
+    <div style="margin-top:12px">${sel("conseilAuto","Analyse automatique",[["oui","Une fois par jour, à l'ouverture"],["non","Seulement sur demande"]])}</div>
+    <div class="mut" style="margin-top:10px">Vos données des 14 derniers jours et ce texte sont envoyés à l'API Anthropic avec votre clé.</div></div>
 
   <div class="card"><div class="t">Analyse des repas</div>
     <label><span>Clé API Anthropic — reste sur cet appareil</span>
@@ -1765,11 +1935,11 @@ function importer(file){
   if(core){S.profile={...DEFAUT,...(core.profile||{})};
     // Répare les valeurs corrompues par l'ancienne conversion numérique
     Object.keys(S.profile).forEach(k=>{if(typeof S.profile[k]==="number"&&isNaN(S.profile[k]))S.profile[k]=DEFAUT[k]??"";}); S.mesures=core.mesures||[];
-    S.perfs=core.perfs||{}; S.courses=core.courses||[]; S.listeFusion=core.listeFusion||[]; S.coach=core.coach||null;}
+    S.perfs=core.perfs||{}; S.courses=core.courses||[]; S.listeFusion=core.listeFusion||[]; S.coach=core.coach||null; S.conseil=core.conseil||null;}
   S.journal=j||{};
   AUTH=await dbGet("auth");
   rendre();
-  if(sbActif()&&AUTH){majBandeauSync();synchroniser(true);}
+  if(sbActif()&&AUTH){majBandeauSync();synchroniser(true).then(()=>conseilAuto());} else conseilAuto();
   // Resynchronise au retour au premier plan et au retour du réseau.
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)planifierSync();});
   window.addEventListener("online",()=>planifierSync());
