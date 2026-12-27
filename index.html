@@ -249,7 +249,7 @@ const EXOS=[
 ["kb-swing","Kettlebell swing","Cardio",7.5],["corde","Corde à sauter","Cardio",11]];
 const GROUPES=["Jambes","Pectoraux","Dos","Épaules","Biceps","Triceps","Gainage","Cardio"];const MOMENTS=["Petit-déjeuner","Déjeuner","Dîner","Collation"];
 const JOURS=["L","M","M","J","V","S","D"];
-const VERSION="2026.12.27-17";
+const VERSION="2026.12.27-18";
 
 const BADGES=[
  {id:"start",em:"🌱",lab:"Premier jour",test:s=>s.joursSuivis>=1},
@@ -1407,8 +1407,11 @@ function blocCourses(P){
       return t+`<div class="item" style="padding:8px 0"><label class="row" style="flex:1;cursor:pointer;min-width:0"><input type="checkbox" ${ks.has(x.k)?"checked":""} onchange="basculeCourse(${n},this.checked)"
         style="width:20px;height:20px;flex:none;padding:0;-webkit-appearance:auto;accent-color:var(--out)"><span style="margin:0;font-size:14.5px;color:${ks.has(x.k)?"var(--txt)":"var(--mut)"};font-weight:500">${esc(x.nom)} <span class="mut" style="display:inline">${qte(x.q,x.u)}</span></span></label>
         <a href="${urlCG(x.nom)}" target="_blank" rel="noopener" style="color:var(--out);font-size:13px;font-weight:600;text-decoration:none">Voir</a></div>`;}).join("")}
-    <button style="width:100%;margin-top:14px" onclick="partagerCourses()">Envoyer la liste vers Xtra</button>
-    <button class="ghost s" style="width:100%;margin-top:8px" onclick="copier(texteCourses())">Copier la liste</button></div>`;
+    <a class="chip on" href="https://www.monxtra.be/shopping-lists/clp" target="_blank" rel="noopener" onclick="copier(texteCourses())"
+      style="display:block;text-align:center;margin-top:14px;padding:12px;text-decoration:none;font-size:15px">Copier la liste et ouvrir Xtra</a>
+    <a class="chip" href="https://www.monxtra.be/cogo/basket" target="_blank" rel="noopener"
+      style="display:block;text-align:center;margin-top:8px;padding:11px;text-decoration:none">Ouvrir mon chariot Collect&amp;Go</a>
+    <button class="ghost s" style="width:100%;margin-top:8px" onclick="partagerCourses()">Partager la liste autrement</button></div>`;
 }
 function basculeCourse(n,oui){const P=S.plan,x=listeCourses(P)[n];if(!x)return;P.off={...(P.off||{}),[x.k]:!oui};sauver();rendre();}
 const texteCourses=()=>aAcheter(S.plan).map(x=>x.nom+" "+qte(x.q,x.u)).join("\n");

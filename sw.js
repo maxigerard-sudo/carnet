@@ -1,7 +1,7 @@
 /* Service worker minimal — met le carnet en cache pour l'usage hors-ligne.
    À déposer à côté de carnet.html (renommé index.html) sur GitHub Pages.
    Changez CACHE à chaque nouvelle version pour forcer la mise à jour. */
-const CACHE = "carnet-v17";
+const CACHE = "carnet-v18";
 const FICHIERS = ["./", "./index.html"];
 
 self.addEventListener("install", (e) => {
