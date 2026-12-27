@@ -249,7 +249,7 @@ const EXOS=[
 ["kb-swing","Kettlebell swing","Cardio",7.5],["corde","Corde à sauter","Cardio",11]];
 const GROUPES=["Jambes","Pectoraux","Dos","Épaules","Biceps","Triceps","Gainage","Cardio"];const MOMENTS=["Petit-déjeuner","Déjeuner","Dîner","Collation"];
 const JOURS=["L","M","M","J","V","S","D"];
-const VERSION="2026.12.27-19";
+const VERSION="2026.12.27-20";
 
 const BADGES=[
  {id:"start",em:"🌱",lab:"Premier jour",test:s=>s.joursSuivis>=1},
@@ -1339,7 +1339,7 @@ function vSemaine(){
       <div class="mut" style="margin-top:8px">Une à deux minutes : gardez Carnet ouvert.</div>`:`<div class="warn">Ajoutez votre clé Anthropic dans les réglages.</div>`}
     ${semErreur?`<div class="warn">${esc(semErreur)}</div>`:""}
     ${P&&!semOccupe&&S.profile.cle&&sansDetail(P).length?`<button class="ghost" style="width:100%;margin-top:10px" onclick="completerRecettes()">Compléter les recettes (${sansDetail(P).length})</button>`
-      :P&&!semOccupe&&S.profile.cle&&!planCG(P)&&P.jours.some(j=>j.repas.length)?`<button class="ghost" style="width:100%;margin-top:10px" onclick="planifierRepas()">Passer aux recettes Collect&amp;Go</button>`
+      :P&&!semOccupe&&S.profile.cle&&!planJow(P)&&P.jours.some(j=>j.repas.length)?`<button class="ghost" style="width:100%;margin-top:10px" onclick="planifierRepas()">Passer aux recettes Jow</button>`
       :P&&!semOccupe&&S.profile.cle&&!P.jours.some(j=>j.repas.length)?`<button class="ghost" style="width:100%;margin-top:10px" onclick="planifierRepas()">Créer les repas</button>`:""}
     <details style="margin-top:14px"><summary style="cursor:pointer;font-weight:600;font-size:14px">Mes réglages</summary>
       <div style="display:grid;gap:10px;margin-top:12px">${ch("but","Objectif")}
@@ -1373,11 +1373,12 @@ function blocPlan(P){
       <ul style="margin:8px 0 0;padding-left:18px;font-size:14px;line-height:1.6">${x.contenu.map(c=>`<li>${esc(c)}</li>`).join("")}</ul></div>`).join("")
       :`<div class="ok">Repos. Marche, mobilité, sommeil : c'est là que la charge devient du progrès.</div>`}
     <div class="between" style="margin-top:14px"><div class="u">Repas</div><div class="mut">${rd(tot.k)} kcal · ${rd(tot.p)} g de protéines${j.cible?" · visé "+j.cible:""}</div></div>
+    ${j.repas.length&&planCG(P)&&cible().prot-tot.p>=10?`<div class="mut" style="padding:4px 0 8px">Il manque ${rd(cible().prot-tot.p)} g de protéines : ${rd(Math.max(1,Math.round((cible().prot-tot.p)/23)))*30} g de whey en plus, soit environ ${Math.max(1,Math.round((cible().prot-tot.p)/23))*115} kcal.</div>`:""}
     ${j.repas.length?j.repas.map((r,n)=>{const q=P.recettes[r.r];if(!q)return "";return `<details ${semOuvert===i+"-"+n?"open":""} style="border-top:1px solid var(--line);padding:11px 0"><summary style="cursor:pointer;list-style:none">
       <div class="u">${esc(r.m)}${r.fait?" · mangé ✓":""}</div><div class="between"><span style="font-weight:600">${esc(q.nom)}</span><span class="num n3">${rd(q.kcal*r.x)}</span></div></summary>
       <div style="font-size:14px;line-height:1.6;margin-top:8px"><div class="mut">Votre part · P ${rd(q.p*r.x)} · G ${rd(q.g*r.x)} · L ${rd(q.l*r.x)} g · ${q.min} min</div>
-        ${q.cg||BASES[r.r]?`<div class="row" style="gap:6px;margin:9px 0;flex-wrap:wrap"><span class="mut">Portion</span>${[...new Set([1,1.5,2,r.x])].sort((a,b)=>a-b).map(v=>`<button class="chip ${v===r.x?"on":""}" ${r.fait?"disabled":""} onclick="portion(${i},${n},${v})">${String(v).replace(".",",")}</button>`).join("")}</div>`:""}
-        ${q.cg?`<div style="margin:6px 0">${esc(cuisineTxt(P,i,n))}</div><a href="${lienCG(q)}" target="_blank" rel="noopener" style="color:var(--out);font-weight:600;text-decoration:none">Voir la recette et la préparation</a>`:""}
+        ${estPlat(q)||BASES[r.r]?`<div class="row" style="gap:6px;margin:9px 0;flex-wrap:wrap"><span class="mut">Portion</span>${[...new Set([1,1.5,2,r.x])].sort((a,b)=>a-b).map(v=>`<button class="chip ${v===r.x?"on":""}" ${r.fait?"disabled":""} onclick="portion(${i},${n},${v})">${String(v).replace(".",",")}</button>`).join("")}</div>`:""}
+        ${estPlat(q)?`<div style="margin:6px 0">${esc(cuisineTxt(P,i,n))}</div><a href="${lienPlat(q,(platsCG(P).find(e=>e.k===r.r)||{}).pers)}" target="_blank" rel="noopener" style="color:var(--out);font-weight:600;text-decoration:none">Voir la recette et la préparation</a>`:""}
         <ul style="margin:6px 0;padding-left:18px">${q.ingredients.map(g=>`<li>${esc(g.nom)} — ${qte(g.q*r.x,g.u)}</li>`).join("")}</ul>
         <ol style="margin:6px 0;padding-left:18px">${q.etapes.map(e=>`<li>${esc(e)}</li>`).join("")}</ol>
         <div class="row" style="gap:7px"><button class="s" ${futur||r.fait?"disabled":""} onclick="mangePlan(${i},${n})">J'ai mangé ça</button>
@@ -1438,22 +1439,37 @@ function mangePlan(i,n){semOuvert="";
   j.repas.push({id:r.fait,moment:r.m,nom:q.nom,kcal:rd(q.kcal*r.x),p:rd(q.p*r.x,1),g:rd(q.g*r.x,1),l:rd(q.l*r.x,1)});
   touche(j);sauver();rendre();toast("Repas noté");
 }
-/* --- recettes Collect&Go : valeurs par personne publiées par Colruyt, relevées le 27/12/2026 --- */
-const CG=Object.fromEntries([
- ["c1","Riz sauté aux lanières de poulet","riz-saute-aux-lanieres-de-poulet","F53C1380-A7F3-11ED-9D9D-AF88D67CFC7F",25,472,49.6,31,18,"poulet, jambon, légumes chinois, amandes, soja"],
- ["c2","Cassolette de riz au poulet et aux haricots verts","cassolette-de-riz-au-poulet-et-aux-haricots-verts","DE258F60-A810-11ED-AD11-2303B4C09DE7",30,454,37.7,50,9.6,"poulet, haricots verts, poivron"],
- ["c3","Jorzo","jorzo","01A03902-808D-7ABB-A30B-F3FD6267BDB2",25,449,29.5,49.7,14.3,"gyros de porc, pâtes grecques complètes, champignons, tomate au chili"],
- ["c4","Wok de légumes à l’indienne au poulet et aux nouilles","wok-de-legumes-a-lindienne-au-poulet-et-aux-nouilles","D31964D0-45FB-11F0-B305-F9B7A6F751A0",20,771,43.4,72.9,31.5,"poulet, nouilles, légumes, épices indiennes"],
- ["c5","Bœuf sauté aux nouilles et aux champignons","boeuf-saute-aux-nouilles-et-aux-champignons-des-grottes","8C814BA0-A805-11ED-9080-A36EDE9C59D7",30,591,27.7,59.9,27.2,"bœuf, nouilles, champignons, soja, piment"],
- ["c6","Nouilles sautées, viande pour pita et légumes teriyaki","nouilles-sautees-viande-pour-pita-et-legumes-teriyaki","4DE2D590-5671-11F0-83DD-31B74375DCAF",10,644,32.4,39.1,38.2,"viande pour pita, nouilles, légumes, soja"],
- ["c7","Wok de gyros de porc aux légumes","wok-de-gyros-de-porc-aux-legumes","B8CBE430-A80B-11ED-94BD-73C7EB140691",25,537,38.4,35.6,26.3,"porc, nouilles, courgette, champignons, légumes"],
- ["c8","Braisade de poulet, farfalles et pesto à la ricotta","braisade-de-poulet-farfalles-et-pesto-a-la-ricotta","A48AB310-A81B-11ED-9D9D-AF88D67CFC7F",30,749,62.7,82.7,17.9,"poulet, pâtes, pesto, ricotta"],
- ["c9","Loempia au poulet et légumes chinois","loempia-au-poulet-et-legumes-chinois-sauce-aigre-douce","47A210E0-A810-11ED-9080-A36EDE9C59D7",30,843,54.9,127.8,12.1,"poulet, œuf, ananas, légumes chinois, riz, pâte filo, soja"],
- ["c10","Braisade de saumon, salade de grenailles, sauce à l’aneth","braisade-de-saumon-salade-de-grenailles-et-sauce-a-laneth","290E4340-FE64-11EF-B7A8-558B9D02B12B",45,507,30.8,45.2,20.5,"saumon, pommes de terre, haricots verts, crème, moutarde, amandes"],
- ["c11","Cabillaud pané, stoemp aux petits pois-carottes","cabillaud-pane-a-la-sauce-moutarde-et-stoemp-aux-petits-pois-carottes","29F05060-A7F3-11ED-9080-A36EDE9C59D7",40,829,51.3,61.7,37.9,"cabillaud, pommes de terre, petits pois, carottes, beurre, moutarde"],
- ["c12","Poke bowl de saumon à l’avocat et aux légumes","poke-bowl-de-saumon-a-lavocat-et-aux-legumes","5E03DE70-A808-11ED-8E5F-5D4C5F6CB354",50,831,40.9,68.8,42,"saumon, œufs, riz brun-quinoa, pois chiches, avocat, brocoli, sésame"],
- ["c13","Pot-au-feu de pilons de poulet et tagliatelles","pot-au-feu-de-pilons-de-poulet-pleurotes-et-tagliatelles","525F11B0-A822-11ED-BABA-F9D48E02CA86",80,810,45.9,90.3,28.2,"poulet, tagliatelles, pleurotes, carottes, tomate"]
-].map(([k,nom,slug,id,min,kcal,p,g,l,avec])=>[k,{nom,min,kcal,p,g,l,avec,cg:slug+"?recipeId="+id,ingredients:[],etapes:[]}]));
+/* --- recettes Jow : valeurs par portion publiées sur jow.fr, relevées le 27/12/2026 --- */
+const JOW=Object.fromEntries([
+ ["j1","Bowl protéiné riz et poulet","bowl-proteine-riz-et-poulet-96d5f0laaiez7pmj0e9e",28,614,47,71,14,"poulet, riz, carotte"],
+ ["j2","Poulet, riz à la tomate et salade","poulet-riz-a-la-tomate-et-salade-99a28dr75w2k5ukg023i",16,513,42,60,12,"poulet, riz, tomate, salade"],
+ ["j3","Poulet et riz sauté aux légumes","poulet-et-riz-saute-aux-legumes-97emkz8jbuvy12o419mm",9,557,41,39,22,"poulet, riz, légumes surgelés, soja"],
+ ["j4","Bowl poulet, crudités et riz","bowl-poulet-crudites-et-riz-98eue4006jesde4c04hh",18,701,45,50,33,"poulet, riz, chou rouge, carotte, avocat, skyr, soja, sésame"],
+ ["j5","Poulet façon mafé et riz","poulet-facon-mafe-et-riz-8lqn6ri6lq3qi7930qzc",23,651,47,66,20,"poulet, riz, tomate, cacahuète"],
+ ["j6","Poulet croustillant au curry et riz","poulet-croustillant-au-curry-et-riz-991udhepjslf8cn60b6e",27,810,56,114,12,"poulet, riz, œuf, chapelure, curry"],
+ ["j7","One pot riz aux légumes et poulet","one-pot-riz-aux-legumes-et-poulet-8wgvhg6yh3vk02r70uvl",23,466,42,62,4,"poulet, riz, carotte, poireau"],
+ ["j8","Poulet au beurre citronné, riz et haricots verts","poulet-au-beurre-citronne-riz-et-haricots-verts-8rp5ecvlcfly5f7m15v1",26,848,45,78,37,"poulet, riz, haricots verts, beurre, citron"],
+ ["j9","Riz sauté au poulet et potimarron","riz-saute-au-poulet-potimarron-et-sauce-ail-et-fines-herbes-91d8ft63996o02rp1687",32,516,42,39,20,"poulet, riz, potimarron, fromage ail et fines herbes"],
+ ["j10","Poulet miel-moutarde, pâtes et brocoli","poulet-sauce-miel-moutarde-pates-et-brocoli-8wpk5ak83xao03gv15vw",22,687,53,75,17,"poulet, pâtes, brocoli, moutarde, crème"],
+ ["j11","Poulet sauce moutarde, brocoli et spaghetti","poulet-sauce-moutarde-brocoli-et-spaghetti-8uyxaolielo3jgw60e8h",20,765,57,75,22,"poulet, spaghetti, brocoli, moutarde, crème"],
+ ["j12","Salade de pâtes crémeuses au poulet","salade-de-pates-cremeuses-au-poulet-9ax2h93abgh3b1pt0510",15,606,46,83,9,"poulet, pâtes, sauce crémeuse"],
+ ["j13","Pâtes au poulet et pesto","pates-au-poulet-et-pesto-8sdqdl7qdpea4oqn1d9k",24,666,53,72,16,"poulet, pâtes, pesto"],
+ ["j14","Poulet croustillant au parmesan et brocoli","poulet-croustillant-parmesan-et-brocoli-8j8ybmhk9hogkgqu11qb",27,603,64,41,17,"poulet, œuf, farine, parmesan, brocoli"],
+ ["j15","Saumon et riz sauté aux légumes","saumon-et-riz-saute-aux-legumes-97en97c3buvy12o50tbf",8,496,30,37,23,"saumon, riz, légumes surgelés"],
+ ["j16","Bowl saumon mariné, riz et légumes rôtis","bowl-saumon-marine-riz-et-legumes-rotis-8zr2l045epao02st17ur",41,513,34,55,16,"saumon, riz, poivron, courgette, soja, miel"],
+ ["j17","Saumon, poêlée à l’asiatique et riz","saumon-poelee-de-legumes-a-l-asiatique-et-riz-99s16p5sgzp5fx7p0cyd",29,776,35,67,36,"saumon, riz, légumes surgelés, soja"],
+ ["j18","Riz et saumon à la grecque","riz-et-saumon-a-la-grecque-8pvk73dhetlz1foy03zt",31,703,37,57,35,"saumon, riz, feta, olives, tomates cerises"],
+ ["j19","Saumon, tomates cerises rôties et riz","saumon-tomates-cerises-roties-et-riz-9c6uabhrgl86988605eu",12,661,31,58,33,"saumon, riz, tomates cerises"],
+ ["j20","Cabillaud et écrasé de pommes de terre","cabillaud-et-ecrase-de-pommes-de-terre-8fte3nw9b6cwki2p0iny",20,287,28,34,2,"cabillaud, pommes de terre, brocoli"],
+ ["j21","Cabillaud sauce moutarde et écrasé de pommes de terre","ecrase-de-pommes-de-terre-et-cabillaud-sauce-moutarde-8q6kifzlc0wi9yb103q1",27,505,29,43,19,"cabillaud, pommes de terre, moutarde, crème"],
+ ["j22","Brandade de cabillaud","brandade-de-cabillaud-9dfa9o0m1ef8leqv175d",52,601,36,55,24,"cabillaud, pommes de terre"],
+ ["j23","Cabillaud croustillant et salade","cabillaud-croustillant-et-salade-8lobla3i17yd421u0zsw",15,362,34,37,8,"cabillaud, panure, salade"],
+ ["j24","Chili con carne","chili-con-carne-7w24ab9oivfk03mz13x0",22,753,33,76,31,"bœuf haché, riz, haricots rouges, tomate, crème"],
+ ["j25","Boulettes à la bolognaise","boulettes-a-la-bolognaise-83yv8ciqdi694bwr0uyv",31,666,33,85,19,"bœuf haché, pâtes, tomate, parmesan"],
+ ["j26","Wok de bœuf et légumes croquants","wok-de-boeuf-et-legumes-croquants-81dlcngs7jhc00v318va",21,246,33,16,4,"bœuf, légumes ; pauvre en glucides"]
+].map(([k,nom,jow,min,kcal,p,g,l,avec])=>[k,{nom,min,kcal,p,g,l,avec,jow,ingredients:[],etapes:[]}]));
+/* cg = ancienne semaine Collect&Go, encore lisible */
+const estPlat=q=>!!(q&&(q.jow||q.cg));
 /* petits-déjeuners et collations : toujours les mêmes bases, donc une seule liste à enregistrer (valeurs estimées) */
 const ig=(nom,q,u,rayon,placard)=>({nom,q,u,rayon,placard:!!placard});
 const BASES={
@@ -1463,56 +1479,57 @@ const BASES={
  s1:{nom:"Shake whey, lait et banane",min:3,kcal:360,p:34,g:41,l:7,ingredients:[ig("lait demi-écrémé",300,"ml","Crèmerie"),ig("bananes",1,"pièce","Fruits & légumes"),ig("whey",30,"g","Épicerie",1)],etapes:["Mixer."]},
  s2:{nom:"Skyr, amandes et pomme",min:2,kcal:355,p:27,g:28,l:13,ingredients:[ig("skyr nature",200,"g","Crèmerie"),ig("amandes",25,"g","Épicerie"),ig("pommes",1,"pièce","Fruits & légumes")],etapes:["Mélanger ou manger à part."]},
  s3:{nom:"Pain complet, filet de dinde et orange",min:3,kcal:272,p:20,g:39,l:3,ingredients:[ig("pain complet",60,"g","Boulangerie"),ig("filet de dinde en tranches",60,"g","Viande & poisson"),ig("oranges",1,"pièce","Fruits & légumes")],etapes:["Tartiner et garnir."]}};
-const lienCG=q=>"https://www.collectandgo.be/fr/recettes/"+q.cg;
-const planCG=P=>P.jours.some(j=>j.repas.some(r=>P.recettes[r.r]&&P.recettes[r.r].cg));
+const lienPlat=(q,pers)=>q.jow?"https://jow.fr/recipes/"+q.jow+"?coversCount="+(pers||1):"https://www.collectandgo.be/fr/recettes/"+q.cg;
+const planCG=P=>P.jours.some(j=>j.repas.some(r=>estPlat(P.recettes[r.r])));
+const planJow=P=>P.jours.some(j=>j.repas.some(r=>P.recettes[r.r]&&P.recettes[r.r].jow));
 /* Cinq plats, chacun mangé en deux ou trois fois sur trois jours au plus : [déjeuner, dîner] du jour 0 au jour 6. */
 const TOURS=[[0,1],[1,0],[0,1],[2,3],[3,2],[2,3],[4,4]];
 /* Portions au quart près : les bases suivent la charge du jour, le reste des calories va aux deux plats. */
 function portionsCG(P,i){
   const j=P.jours[i], q4=v=>Math.round(v*4)/4, lim=(v,a,b)=>Math.max(a,Math.min(b,v)); if(!j.cible)return;
-  const libres=j.repas.filter(r=>!r.fait), plats=libres.filter(r=>P.recettes[r.r].cg), k=r=>P.recettes[r.r].kcal;
-  libres.filter(r=>!P.recettes[r.r].cg).forEach(r=>r.x=lim(q4(j.cible/2600),1,1.5));
+  const libres=j.repas.filter(r=>!r.fait), plats=libres.filter(r=>estPlat(P.recettes[r.r])), k=r=>P.recettes[r.r].kcal;
+  libres.filter(r=>!estPlat(P.recettes[r.r])).forEach(r=>r.x=lim(q4(j.cible/2600),1,1.5));
   let reste=j.cible-j.repas.filter(r=>!plats.includes(r)).reduce((a,r)=>a+k(r)*r.x,0);
   plats.forEach((r,n)=>{r.x=lim(q4(reste/(plats.length-n)/k(r)),.75,2);reste-=k(r)*r.x;});
 }
 /* Ce qu'il faut acheter : une ligne par plat, avec le nombre de personnes à choisir chez Collect&Go. */
 function platsCG(P){
   const n=Math.max(1,sem().personnes||1), m=new Map();
-  P.jours.forEach((j,i)=>j.repas.forEach(r=>{const q=P.recettes[r.r];if(!q||!q.cg||r.vieux)return;
+  P.jours.forEach((j,i)=>j.repas.forEach(r=>{const q=P.recettes[r.r];if(!estPlat(q)||r.vieux)return;
     const e=m.get(r.r)||{k:r.r,q,parts:0,jours:[]};e.parts+=r.x+(r.m==="Dîner"?n-1:0);e.jours.push(i);m.set(r.r,e);}));
   return [...m.values()].map(e=>({...e,pers:Math.max(1,Math.ceil(e.parts-.01))}));
 }
 /* Liste de base volontairement stable d'une semaine à l'autre : quantités majorées de 20 %, sans suivre la charge. */
 function listeBase(P){
   const m=new Map();
-  P.jours.forEach(j=>j.repas.forEach(r=>{const q=P.recettes[r.r];if(!q||q.cg||r.vieux)return;
+  P.jours.forEach(j=>j.repas.forEach(r=>{const q=P.recettes[r.r];if(!q||estPlat(q)||r.vieux)return;
     q.ingredients.forEach(g=>{const e=m.get(g.nom)||{...g,q:0};e.q+=g.q*1.2;m.set(g.nom,e);});}));
   return [...m.values()].sort((a,b)=>a.placard-b.placard||a.rayon.localeCompare(b.rayon)||a.nom.localeCompare(b.nom));
 }
 function blocCoursesCG(P){
+  if(!planJow(P))return `<div class="card"><div class="t">Courses de la semaine</div><div class="mut">Cette semaine utilise encore les recettes Collect&amp;Go.</div>
+    <button style="width:100%;margin-top:12px" onclick="planifierRepas()" ${semOccupe?"disabled":""}>Passer à Jow</button></div>`;
   const l=platsCG(P), b=listeBase(P), ok=P.ajoutes||{}, nb=l.filter(x=>ok[x.k]).length;
-  return `<div class="card"><div class="between" style="margin-bottom:6px"><div class="t" style="margin:0">Courses de la semaine</div><div class="mut">${nb} / ${l.length}</div></div>
-    <div class="mut">Connectez-vous d’abord à Collect&amp;Go et choisissez votre créneau. Puis, pour chaque plat : réglez le nombre de personnes, touchez « Ajoutez … produits », puis revenez ici.</div>
+  return `<div class="card"><div class="between" style="margin-bottom:6px"><div class="t" style="margin:0">Courses avec Jow</div><div class="mut">${nb} / ${l.length}</div></div>
+    <div class="mut">Ouvrez chaque plat, touchez « Ajouter au menu », puis revenez ici. Les portions sont déjà réglées : vérifiez-les.</div>
     ${l.map(x=>`<div style="border-top:1px solid var(--line);padding:12px 0;margin-top:8px"><div class="between" style="align-items:flex-start"><div style="font-weight:600;font-size:15px">${esc(x.q.nom)}</div>
-      <div class="num n3" style="white-space:nowrap;color:var(--out)">${x.pers} pers.</div></div>
-      <a class="chip ${ok[x.k]?"":"on"}" href="${lienCG(x.q)}" target="_blank" rel="noopener" onclick="ajouteCG('${x.k}',true)"
-        style="display:block;text-align:center;margin-top:9px;padding:12px;text-decoration:none;font-size:15px">${ok[x.k]?"✓ Ouvert · rouvrir":"Ajouter au chariot"}</a></div>`).join("")}
+      <div class="num n3" style="white-space:nowrap;color:var(--out)">${x.pers} portion${x.pers>1?"s":""}</div></div>
+      <a class="chip ${ok[x.k]?"":"on"}" href="${lienPlat(x.q,x.pers)}" target="_blank" rel="noopener" onclick="ajouteCG('${x.k}',true)"
+        style="display:block;text-align:center;margin-top:9px;padding:12px;text-decoration:none;font-size:15px">${ok[x.k]?"✓ Ouvert · rouvrir":"Ouvrir dans Jow"}</a></div>`).join("")}
     ${b.length?`<details style="border-top:1px solid var(--line);padding:12px 0"><summary style="cursor:pointer;font-weight:600;font-size:15px">Petits-déjeuners et collations</summary>
-      <div class="mut" style="margin:8px 0">Toujours les mêmes produits. La première fois, mettez-les dans une liste Collect&amp;Go ; ensuite, ajoutez cette liste chaque semaine.</div>
-      ${b.map(x=>`<div class="item" style="padding:8px 0"><span style="margin:0;font-size:14.5px;font-weight:500">${esc(x.nom)} <span class="mut" style="display:inline">${qte(x.q,x.u)}${x.placard?" · si besoin":""}</span></span>
-        <a href="${urlCG(x.nom)}" target="_blank" rel="noopener" style="color:var(--out);font-size:13px;font-weight:600;text-decoration:none">Voir</a></div>`).join("")}</details>
-    <a class="chip" href="https://www.collectandgo.be/fr/meslistes" target="_blank" rel="noopener" style="display:block;text-align:center;padding:11px;text-decoration:none">Ouvrir mes listes Collect&amp;Go</a>`:""}
-    <a class="chip" href="https://www.collectandgo.be/fr/chariot" target="_blank" rel="noopener" style="display:block;text-align:center;margin-top:8px;padding:11px;text-decoration:none">Ouvrir mon chariot et payer</a></div>`;
+      <div class="mut" style="margin:8px 0">Toujours les mêmes produits. Ajoutez-les dans Jow au moment du panier, avec vos autres articles du quotidien.</div>
+      ${b.map(x=>`<div class="item" style="padding:8px 0"><span style="margin:0;font-size:14.5px;font-weight:500">${esc(x.nom)}</span><span class="mut" style="margin:0">${qte(x.q,x.u)}${x.placard?" · si besoin":""}</span></div>`).join("")}</details>`:""}
+    <div class="mut" style="border-top:1px solid var(--line);padding-top:12px">Quand tous les plats sont au menu, lancez les courses dans Jow, choisissez votre Auchan Drive, puis payez.</div></div>`;
 }
 function ajouteCG(k,oui){const P=S.plan;P.ajoutes={...(P.ajoutes||{}),[k]:oui};sauver();setTimeout(()=>{if(S.tab==="semaine")rendre();},400);}
 let semOuvert="";
 function portion(i,n,x){semOuvert=i+"-"+n;S.plan.jours[i].repas[n].x=x;sauver();rendre();}
 /* Remplacer sans appel : le suivant de la liste que Claude a jugée adaptée. */
 function changerCG(i,n){
-  const P=S.plan, r=P.jours[i].repas[n], vieux=r.r, plat=!!P.recettes[vieux].cg, tous=P.jours.flatMap(j=>j.repas), choix=(P.choix||{})[plat?"plats":r.m==="Collation"?"collations":"petitdej"]||[];
+  const P=S.plan, r=P.jours[i].repas[n], vieux=r.r, plat=estPlat(P.recettes[vieux]), tous=P.jours.flatMap(j=>j.repas), choix=(P.choix||{})[plat?"plats":r.m==="Collation"?"collations":"petitdej"]||[];
   const pos=choix.indexOf(vieux), suite=choix.slice(pos+1).concat(choix.slice(0,Math.max(0,pos))), nv=suite.find(k=>!plat||!tous.some(x=>x.r===k));
   if(!nv||nv===vieux)return toast("Pas d'autre choix adapté pour l'instant");
-  P.recettes[nv]={...(CG[nv]||BASES[nv])};
+  P.recettes[nv]={...(JOW[nv]||BASES[nv])};
   if(plat){tous.forEach(x=>{if(x.r===vieux&&!x.fait&&!x.vieux)x.r=nv;});if(P.ajoutes)delete P.ajoutes[vieux];}else r.r=nv;
   P.jours.forEach((_,d)=>{if(P.jours[d].repas.some(x=>x.r===nv))portionsCG(P,d);});
   sauver();rendre();toast(plat?"Plat remplacé pour toute la semaine":"Remplacé");
@@ -1558,7 +1575,7 @@ Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
       jours[d].seances.push({moment:String(x.moment||""),type:TYPES.includes(x.type)?x.type:"autre",titre:String(x.titre||"Séance"),min:rd(borne(x.min,5,300,60)),
         rpe:rd(borne(x.rpe,1,10,5)),met:borne(x.met,1.5,11,5),contenu:(Array.isArray(x.contenu)?x.contenu:[]).map(String).slice(0,6)});});
     if(!jours.some(j=>j.seances.length))throw new Error("aucune séance reçue.");
-    S.plan={debut,phase:ph.nom,focus:String(r.focus||""),jours,recettes:{},off:{},avant:S.plan?[...new Set(S.plan.jours.flatMap(j=>j.repas.map(r=>r.r)))].filter(k=>CG[k]):[]};semJour=null;sauver();
+    S.plan={debut,phase:ph.nom,focus:String(r.focus||""),jours,recettes:{},off:{},avant:S.plan?[...new Set(S.plan.jours.flatMap(j=>j.repas.map(r=>r.r)))].filter(k=>JOW[k]):[]};semJour=null;sauver();
   }catch(e){semErreur="Séances : "+String(e.message||e);semOccupe="";ecranAllume(false);if(S.tab==="semaine")rendre();return;}
   semOccupe="";await planifierRepas();
 }
@@ -1568,7 +1585,7 @@ const regleRepas=()=>{const p=sem();return `Cuisine belge et française simple, 
 Valeurs et quantités pour UNE portion. Noms d'ingrédients génériques et TOUJOURS identiques d'une recette à l'autre, au singulier, sans marque ni préparation. "placard":true pour sel, épices, huile, vinaigre, whey, créatine.`;};
 async function planifierRepas(){
   const P=S.plan;if(!P||semOccupe)return; const o=cible(), c=ciblesPlan(P), p=sem();
-  const deja=[...new Set(P.jours.flatMap(j=>j.repas.map(r=>r.r)).concat(P.avant||[]))].filter(k=>CG[k]);
+  const deja=[...new Set(P.jours.flatMap(j=>j.repas.map(r=>r.r)).concat(P.avant||[]))].filter(k=>JOW[k]);
   semOccupe="Choix des repas…";semErreur="";ecranAllume(true);if(S.tab==="semaine")rendre();
   try{
     const ligne=([k,q])=>`${k} : ${q.nom} (${q.avec||q.ingredients.map(g=>g.nom).join(", ")}), ${q.min} min, ${q.kcal} kcal, P ${q.p} G ${q.g} L ${q.l} g`;
@@ -1578,7 +1595,7 @@ ${contexteConseil()}
 
 Classe les plats de la semaine dans ce CATALOGUE, sans rien inventer.
 PLATS (déjeuners et dîners) :
-${Object.entries(CG).map(ligne).join("\n")}
+${Object.entries(JOW).map(ligne).join("\n")}
 PETITS-DÉJEUNERS :
 ${Object.entries(BASES).filter(([k])=>k[0]==="b").map(ligne).join("\n")}
 COLLATIONS :
@@ -1587,13 +1604,13 @@ ${Object.entries(BASES).filter(([k])=>k[0]==="s").map(ligne).join("\n")}
 À éviter absolument : ${p.eviter||"rien de signalé"}. Retire des listes tout ce qui contredit une allergie, une intolérance, un traitement ou un aliment à éviter.
 Besoins par jour, entraînement compris : ${c.map((x,i)=>"jour "+i+" "+x+" kcal").join(", ")} ; au moins ${o.prot} g de protéines.
 - "plats" : codes de TOUS les plats acceptables, du plus adapté au moins adapté. Les cinq premiers seront cuisinés : plats 1 et 2 mangés du jour 0 au jour 2, plats 3 et 4 du jour 3 au jour 5, plat 5 le jour 6.
-- Dans les cinq premiers : un ou deux poissons, deux viandes rouges ou porc au maximum, les plus riches en glucides les jours les plus chargés, protéines élevées, et tiens compte de la prise de sang. ${p.cuisine||30} minutes au maximum, sauf pour le poisson et le jour 6.
+- Dans les cinq premiers : un ou deux poissons, une viande rouge au maximum, les plus riches en glucides les jours les plus chargés, protéines élevées, et tiens compte de la prise de sang. ${p.cuisine||30} minutes au maximum, sauf pour le poisson et le jour 6.
 - Plats récents à placer plus loin, pour varier : ${deja.join(", ")||"aucun"}.
 - "petitdej" et "collations" : codes acceptables, du plus adapté au moins adapté.${p.bases?" Garde si possible le même ordre que d'habitude : "+p.bases+".":""}
 Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
 {"plats":["c1"],"petitdej":["b1"],"collations":["s1"]}`,8000,"medium"));
     const lire=(v,T,l)=>[...new Set((Array.isArray(v)?v:[]).map(String))].filter(k=>T[k]&&(!l||k[0]===l));
-    const plats=lire(r.plats,CG), pd=lire(r.petitdej,BASES,"b"), co=lire(r.collations,BASES,"s");
+    const plats=lire(r.plats,JOW), pd=lire(r.petitdej,BASES,"b"), co=lire(r.collations,BASES,"s");
     if(!plats.length)throw new Error("aucun plat adapté reçu.");
     if(S.plan!==P)return;
     const auj=jours2(P.debut,aujourdhui()), un=(l,n)=>l.length?l[n%Math.min(2,l.length)]:null;
@@ -1604,7 +1621,7 @@ Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
       const d=k=>plats[k%plats.length], faits=j.repas.filter(x=>x.fait).map(x=>({...x,vieux:true})), pris=m=>faits.some(x=>x.m===m);
       j.repas=[["Petit-déjeuner",un(pd,i)],["Déjeuner",d(TOURS[i][0])],["Collation",un(co,i)],["Dîner",d(TOURS[i][1])]]
         .flatMap(([m,k])=>pris(m)?faits.filter(x=>x.m===m):k?[{m,r:k,x:1}]:[]);
-      j.repas.forEach(x=>{if(!x.vieux)P.recettes[x.r]={...(CG[x.r]||BASES[x.r])};});
+      j.repas.forEach(x=>{if(!x.vieux)P.recettes[x.r]={...(JOW[x.r]||BASES[x.r])};});
       portionsCG(P,i);
     });
     const util=new Set(P.jours.flatMap(j=>j.repas.map(x=>x.r)));Object.keys(P.recettes).forEach(k=>{if(!util.has(k))delete P.recettes[k];});
@@ -1612,7 +1629,7 @@ Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
   }catch(e){semErreur="Repas : "+String(e.message||e)+" Les séances sont enregistrées : touchez « Créer les repas » pour réessayer.";}
   finally{semOccupe="";ecranAllume(false);if(S.tab==="semaine")rendre();}
 }
-const sansDetail=P=>Object.keys(P.recettes).filter(k=>!P.recettes[k].cg&&!P.recettes[k].ingredients.length&&P.jours.some(j=>j.repas.some(r=>r.r===k)));
+const sansDetail=P=>Object.keys(P.recettes).filter(k=>!estPlat(P.recettes[k])&&!P.recettes[k].ingredients.length&&P.jours.some(j=>j.repas.some(r=>r.r===k)));
 /* 2. ingrédients et préparation, par petits lots ; ce qui est reçu est gardé même si un lot échoue */
 async function completerRecettes(){
   const P=S.plan;if(!P||semOccupe)return; let reste=sansDetail(P); const total=reste.length, noms=new Set();
