@@ -249,7 +249,7 @@ const EXOS=[
 ["kb-swing","Kettlebell swing","Cardio",7.5],["corde","Corde à sauter","Cardio",11]];
 const GROUPES=["Jambes","Pectoraux","Dos","Épaules","Biceps","Triceps","Gainage","Cardio"];const MOMENTS=["Petit-déjeuner","Déjeuner","Dîner","Collation"];
 const JOURS=["L","M","M","J","V","S","D"];
-const VERSION="2026.12.28-24";
+const VERSION="2026.12.28-25";
 
 const BADGES=[
  {id:"start",em:"🌱",lab:"Premier jour",test:s=>s.joursSuivis>=1},
@@ -1490,7 +1490,9 @@ const BASES={
  s3:{nom:"Pain complet, filet de dinde et orange",min:3,kcal:272,f:7,p:20,g:39,l:3,ingredients:[ig("pain complet",60,"g","Boulangerie"),ig("filet de dinde en tranches",60,"g","Viande & poisson"),ig("oranges",1,"pièce","Fruits & légumes")],etapes:["Tartiner et garnir."]},
  l1:{nom:"Sandwich complet dinde et crudités, skyr",min:5,kcal:500,f:10,p:45,g:62,l:5,ingredients:[ig("pain complet",120,"g","Boulangerie"),ig("filet de dinde en tranches",80,"g","Viande & poisson"),ig("tomates",1,"pièce","Fruits & légumes"),ig("skyr nature",150,"g","Crèmerie")],etapes:["Garnir le pain, skyr en dessert."]},
  l2:{nom:"Pâtes complètes, thon et maïs",min:12,kcal:585,f:10,p:42,g:70,l:14,ingredients:[ig("pâtes complètes",90,"g","Épicerie"),ig("thon au naturel",112,"g","Épicerie"),ig("maïs en boîte",60,"g","Épicerie"),ig("huile d’olive",10,"g","Épicerie",1)],etapes:["Cuire les pâtes, égoutter, mélanger avec le reste."]}};
-const lienPlat=(q,pers)=>q.jow?"https://jow.fr/recipes/"+q.jow+"?coversCount="+(pers||1):"https://www.collectandgo.be/fr/recettes/"+q.cg;
+/* L'app Jow s'ouvre par app.jow.com avec l'identifiant interne : celui du site, relu par groupes de quatre caractères en base 36. */
+const idJow=slug=>{const c=slug.slice(slug.lastIndexOf("-")+1);return [5,5,5,5,4].map((n,i)=>parseInt(c.slice(i*4,i*4+4),36).toString(16).padStart(n,"0")).join("");};
+const lienPlat=(q,pers)=>q.jow?"https://app.jow.com/EC0U?action=recipe&recipeId="+idJow(q.jow)+"&source=jow&coversCount="+(pers||1):"https://www.collectandgo.be/fr/recettes/"+q.cg;
 const planCG=P=>P.jours.some(j=>j.repas.some(r=>estPlat(P.recettes[r.r])));
 const planJow=P=>P.jours.some(j=>j.repas.some(r=>P.recettes[r.r]&&P.recettes[r.r].jow));
 /* Portions au quart près : les bases suivent la charge du jour, le reste des calories va aux deux plats. */
@@ -1520,7 +1522,7 @@ function blocCoursesCG(P){
     <button style="width:100%;margin-top:12px" onclick="planifierRepas()" ${semOccupe?"disabled":""}>Passer à Jow</button></div>`;
   const l=platsCG(P), b=listeBase(P), ok=P.ajoutes||{}, nb=l.filter(x=>ok[x.k]).length;
   return `<div class="card"><div class="between" style="margin-bottom:6px"><div class="t" style="margin:0">Courses avec Jow</div><div class="mut">${nb} / ${l.length}</div></div>
-    <div class="mut">Ouvrez chaque plat, touchez « Ajouter au menu », puis revenez ici. Les portions sont déjà réglées : ${sem().personnes>1?"le dîner à "+sem().personnes:"votre dîner"}, votre déjeuner du lendemain, et un peu plus les jours de sport.</div>
+    <div class="mut">Ouvrez chaque plat dans l’app Jow, <b>réglez le nombre de portions indiqué ici</b>, touchez « Ajouter au menu », puis revenez. Les portions couvrent ${sem().personnes>1?"le dîner à "+sem().personnes:"votre dîner"}, votre déjeuner du lendemain, et un peu plus les jours de sport.</div>
     ${l.map(x=>`<div style="border-top:1px solid var(--line);padding:12px 0;margin-top:8px"><div class="between" style="align-items:flex-start"><div style="font-weight:600;font-size:15px">${esc(x.q.nom)}</div>
       <div class="num n3" style="white-space:nowrap;color:var(--out)">${x.pers} portion${x.pers>1?"s":""}</div></div>
       <a class="chip ${ok[x.k]?"":"on"}" href="${lienPlat(x.q,x.pers)}" target="_blank" rel="noopener" onclick="ajouteCG('${x.k}',true)"
