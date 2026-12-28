@@ -249,7 +249,7 @@ const EXOS=[
 ["kb-swing","Kettlebell swing","Cardio",7.5],["corde","Corde à sauter","Cardio",11]];
 const GROUPES=["Jambes","Pectoraux","Dos","Épaules","Biceps","Triceps","Gainage","Cardio"];const MOMENTS=["Petit-déjeuner","Déjeuner","Dîner","Collation"];
 const JOURS=["L","M","M","J","V","S","D"];
-const VERSION="2026.12.27-23";
+const VERSION="2026.12.28-24";
 
 const BADGES=[
  {id:"start",em:"🌱",lab:"Premier jour",test:s=>s.joursSuivis>=1},
@@ -1298,7 +1298,7 @@ const JOURS_L=["Lundi","Mardi","Mercredi","Jeudi","Vendredi","Samedi","Dimanche"
 const SEM_DEFAUT={but:"Champion de Belgique de pickleball en simple",champ:"2027-04-17",dupr:3.7,duprBut:5,heures:9,muscu:2,
   fixes:"Badminton détente le mardi soir",
   axes:"Service agressif, retours profonds, déplacements latéraux, points construits au drive, lob offensif. À corriger : revers, jeu rapide au filet.",
-  personnes:1,cuisine:30,eviter:"",cycle:""};
+  personnes:2,cuisine:30,eviter:"",cycle:""};
 const sem=()=>({...SEM_DEFAUT,...(S.profile.semaine||{})});
 const SEM_NUM=["dupr","duprBut","heures","muscu","personnes","cuisine"];
 function setSem(k,v){S.profile.semaine={...(S.profile.semaine||{}),[k]:SEM_NUM.includes(k)?(v===""?null:nombre(v)):v};sauver();}
@@ -1380,6 +1380,7 @@ function blocPlan(P){
     ${perime?`<div class="warn">${perime}<button class="s" style="display:block;margin-top:9px" onclick="adapterRepas()" ${semOccupe||nutOccupe?"disabled":""}>Adapter les repas</button></div>`:""}
     ${(P.pourquoi||[]).length?`<details style="margin-top:14px"><summary style="cursor:pointer;font-weight:600;font-size:14px">Pourquoi ces plats ?</summary><ul style="margin:8px 0 0;padding-left:18px;font-size:14px;line-height:1.6">${P.pourquoi.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></details>`:""}
     <div class="between" style="margin-top:14px"><div class="u">Repas</div><div class="mut">${rd(tot.k)} kcal · ${rd(tot.p)} g de protéines${tot.f&&planJow(P)?" · "+rd(tot.f)+" g de fibres":""}${j.cible?" · visé "+j.cible:""}</div></div>
+    ${j.repas.length&&planJow(P)&&j.cible-tot.k>=200?`<div class="mut" style="padding:4px 0 8px">Il manque environ ${rd((j.cible-tot.k)/50)*50} kcal pour l'entraînement du jour : ajoutez surtout des glucides, comme du riz, du pain ou des fruits, autour de la séance.</div>`:""}
     ${j.repas.length&&planCG(P)&&cible().prot-tot.p>=10?`<div class="mut" style="padding:4px 0 8px">Il manque ${rd(cible().prot-tot.p)} g de protéines : ${rd(Math.max(1,Math.round((cible().prot-tot.p)/23)))*30} g de whey en plus, soit environ ${Math.max(1,Math.round((cible().prot-tot.p)/23))*115} kcal.</div>`:""}
     ${j.repas.length?j.repas.map((r,n)=>{const q=P.recettes[r.r];if(!q)return "";return `<details ${semOuvert===i+"-"+n?"open":""} style="border-top:1px solid var(--line);padding:11px 0"><summary style="cursor:pointer;list-style:none">
       <div class="u">${esc(r.m)}${r.fait?" · mangé ✓":""}</div><div class="between"><span style="font-weight:600">${esc(q.nom)}</span><span class="num n3">${rd(q.kcal*r.x)}</span></div></summary>
@@ -1395,9 +1396,9 @@ function blocPlan(P){
   ${j.repas.length||P.jours.some(d=>d.repas.length)?(planCG(P)?blocCoursesCG(P):blocCourses(P)):""}`;
 }
 function cuisineTxt(P,i,n){
-  const k=P.jours[i].repas[n].r, x=platsCG(P).find(e=>e.k===k); if(!x)return "";
-  const premier=P.jours.findIndex(j=>j.repas.some(r=>r.r===k&&!r.vieux)), ici=i===premier&&P.jours[i].repas.findIndex(r=>r.r===k)===n;
-  return ici?`À cuisiner pour ${x.pers} personne${x.pers>1?"s":""} : gardez le reste pour ${x.jours.length>1?"les repas suivants":"un autre repas"}. Au frigo, trois jours au maximum.`:"Déjà cuisiné : il suffit de réchauffer.";
+  const r=P.jours[i].repas[n], x=platsCG(P).find(e=>e.k===r.r), nb=Math.max(1,sem().personnes||1);
+  if(r.m!=="Dîner")return "Reste du dîner de la veille : il suffit de réchauffer.";
+  return x?`À cuisiner : ${x.pers} portion${x.pers>1?"s":""}, pour le dîner${nb>1?" à "+nb:""} et votre déjeuner du lendemain. Mettez cette part au frigo dès la fin du repas.`:"";
 }
 /* --- quantités et liste : aucun appel, simple addition --- */
 function qte(q,u){if(!q)return u||"";
@@ -1486,26 +1487,26 @@ const BASES={
  b3:{nom:"Fromage blanc maigre, muesli et pomme",min:5,kcal:445,f:8,p:30,g:68,l:6,ingredients:[ig("fromage blanc maigre",300,"g","Crèmerie"),ig("muesli sans sucres ajoutés",60,"g","Épicerie"),ig("pommes",1,"pièce","Fruits & légumes")],etapes:["Couper la pomme, mélanger."]},
  s1:{nom:"Shake whey, lait et banane",min:3,kcal:360,f:3,p:34,g:41,l:7,ingredients:[ig("lait demi-écrémé",300,"ml","Crèmerie"),ig("bananes",1,"pièce","Fruits & légumes"),ig("whey",30,"g","Épicerie",1)],etapes:["Mixer."]},
  s2:{nom:"Skyr, amandes et pomme",min:2,kcal:355,f:6,p:27,g:28,l:13,ingredients:[ig("skyr nature",200,"g","Crèmerie"),ig("amandes",25,"g","Épicerie"),ig("pommes",1,"pièce","Fruits & légumes")],etapes:["Mélanger ou manger à part."]},
- s3:{nom:"Pain complet, filet de dinde et orange",min:3,kcal:272,f:7,p:20,g:39,l:3,ingredients:[ig("pain complet",60,"g","Boulangerie"),ig("filet de dinde en tranches",60,"g","Viande & poisson"),ig("oranges",1,"pièce","Fruits & légumes")],etapes:["Tartiner et garnir."]}};
+ s3:{nom:"Pain complet, filet de dinde et orange",min:3,kcal:272,f:7,p:20,g:39,l:3,ingredients:[ig("pain complet",60,"g","Boulangerie"),ig("filet de dinde en tranches",60,"g","Viande & poisson"),ig("oranges",1,"pièce","Fruits & légumes")],etapes:["Tartiner et garnir."]},
+ l1:{nom:"Sandwich complet dinde et crudités, skyr",min:5,kcal:500,f:10,p:45,g:62,l:5,ingredients:[ig("pain complet",120,"g","Boulangerie"),ig("filet de dinde en tranches",80,"g","Viande & poisson"),ig("tomates",1,"pièce","Fruits & légumes"),ig("skyr nature",150,"g","Crèmerie")],etapes:["Garnir le pain, skyr en dessert."]},
+ l2:{nom:"Pâtes complètes, thon et maïs",min:12,kcal:585,f:10,p:42,g:70,l:14,ingredients:[ig("pâtes complètes",90,"g","Épicerie"),ig("thon au naturel",112,"g","Épicerie"),ig("maïs en boîte",60,"g","Épicerie"),ig("huile d’olive",10,"g","Épicerie",1)],etapes:["Cuire les pâtes, égoutter, mélanger avec le reste."]}};
 const lienPlat=(q,pers)=>q.jow?"https://jow.fr/recipes/"+q.jow+"?coversCount="+(pers||1):"https://www.collectandgo.be/fr/recettes/"+q.cg;
 const planCG=P=>P.jours.some(j=>j.repas.some(r=>estPlat(P.recettes[r.r])));
 const planJow=P=>P.jours.some(j=>j.repas.some(r=>P.recettes[r.r]&&P.recettes[r.r].jow));
-/* Cinq plats, chacun mangé en deux ou trois fois sur trois jours au plus : [déjeuner, dîner] du jour 0 au jour 6. */
-const TOURS=[[0,1],[1,0],[0,1],[2,3],[3,2],[2,3],[4,4]];
 /* Portions au quart près : les bases suivent la charge du jour, le reste des calories va aux deux plats. */
 function portionsCG(P,i){
   const j=P.jours[i], q4=v=>Math.round(v*4)/4, lim=(v,a,b)=>Math.max(a,Math.min(b,v)); if(!j.cible)return;
   const libres=j.repas.filter(r=>!r.fait), plats=libres.filter(r=>estPlat(P.recettes[r.r])), k=r=>P.recettes[r.r].kcal;
   libres.filter(r=>!estPlat(P.recettes[r.r])).forEach(r=>r.x=lim(q4(j.cible/2600),1,1.5));
   let reste=j.cible-j.repas.filter(r=>!plats.includes(r)).reduce((a,r)=>a+k(r)*r.x,0);
-  plats.forEach((r,n)=>{r.x=lim(q4(reste/(plats.length-n)/k(r)),.75,2);reste-=k(r)*r.x;});
+  plats.forEach((r,n)=>{r.x=lim(q4(reste/(plats.length-n)/k(r)),.75,1.5);reste-=k(r)*r.x;});
 }
-/* Ce qu'il faut acheter : une ligne par plat, avec le nombre de personnes à choisir chez Collect&Go. */
+/* Ce qu'il faut acheter : un plat par soir, pour le dîner et le déjeuner du lendemain. Celui du dernier soir couvre aussi le premier midi de la semaine suivante. */
 function platsCG(P){
   const n=Math.max(1,sem().personnes||1), m=new Map();
-  P.jours.forEach((j,i)=>j.repas.forEach(r=>{const q=P.recettes[r.r];if(!estPlat(q)||r.vieux)return;
-    const e=m.get(r.r)||{k:r.r,q,parts:0,jours:[]};e.parts+=r.x+(r.m==="Dîner"?n-1:0);e.jours.push(i);m.set(r.r,e);}));
-  return [...m.values()].map(e=>({...e,pers:Math.max(1,Math.ceil(e.parts-.01))}));
+  P.jours.forEach((j,i)=>j.repas.forEach(r=>{const q=P.recettes[r.r];if(!estPlat(q)||r.vieux||r.reste)return;
+    const e=m.get(r.r)||{k:r.r,q,parts:0,jours:[]};e.parts+=r.x+(r.m==="Dîner"?n-1+(i===6&&P.mode==="restes"?1:0):0);e.jours.push(i);m.set(r.r,e);}));
+  return [...m.values()].map(e=>({...e,pers:Math.max(1,Math.ceil(e.parts-.25))}));
 }
 /* Liste de base volontairement stable d'une semaine à l'autre : quantités majorées de 20 %, sans suivre la charge. */
 function listeBase(P){
@@ -1519,7 +1520,7 @@ function blocCoursesCG(P){
     <button style="width:100%;margin-top:12px" onclick="planifierRepas()" ${semOccupe?"disabled":""}>Passer à Jow</button></div>`;
   const l=platsCG(P), b=listeBase(P), ok=P.ajoutes||{}, nb=l.filter(x=>ok[x.k]).length;
   return `<div class="card"><div class="between" style="margin-bottom:6px"><div class="t" style="margin:0">Courses avec Jow</div><div class="mut">${nb} / ${l.length}</div></div>
-    <div class="mut">Ouvrez chaque plat, touchez « Ajouter au menu », puis revenez ici. Les portions sont déjà réglées : vérifiez-les.</div>
+    <div class="mut">Ouvrez chaque plat, touchez « Ajouter au menu », puis revenez ici. Les portions sont déjà réglées : ${sem().personnes>1?"le dîner à "+sem().personnes:"votre dîner"}, votre déjeuner du lendemain, et un peu plus les jours de sport.</div>
     ${l.map(x=>`<div style="border-top:1px solid var(--line);padding:12px 0;margin-top:8px"><div class="between" style="align-items:flex-start"><div style="font-weight:600;font-size:15px">${esc(x.q.nom)}</div>
       <div class="num n3" style="white-space:nowrap;color:var(--out)">${x.pers} portion${x.pers>1?"s":""}</div></div>
       <a class="chip ${ok[x.k]?"":"on"}" href="${lienPlat(x.q,x.pers)}" target="_blank" rel="noopener" onclick="ajouteCG('${x.k}',true)"
@@ -1534,7 +1535,8 @@ let semOuvert="";
 function portion(i,n,x){semOuvert=i+"-"+n;S.plan.jours[i].repas[n].x=x;sauver();rendre();}
 /* Remplacer sans appel : le suivant de la liste que Claude a jugée adaptée. */
 function changerCG(i,n){
-  const P=S.plan, r=P.jours[i].repas[n], vieux=r.r, plat=estPlat(P.recettes[vieux]), tous=P.jours.flatMap(j=>j.repas), choix=(P.choix||{})[plat?"plats":r.m==="Collation"?"collations":"petitdej"]||[];
+  const P=S.plan, r=P.jours[i].repas[n], vieux=r.r, plat=estPlat(P.recettes[vieux]), tous=P.jours.flatMap(j=>j.repas), choix=(P.choix||{})[plat?"plats":r.m==="Collation"?"collations":r.m==="Déjeuner"?"dejeuners":"petitdej"]||[];
+  if(plat&&(r.reste||tous.some(x=>x.r===vieux&&x.m==="Dîner"&&(x.fait||x.vieux))))return toast("Ce plat est déjà cuisiné : mangez le reste ou notez un autre repas");
   const pos=choix.indexOf(vieux), suite=choix.slice(pos+1).concat(choix.slice(0,Math.max(0,pos))), nv=suite.find(k=>!plat||!tous.some(x=>x.r===k));
   if(!nv||nv===vieux)return toast("Pas d'autre choix adapté pour l'instant");
   P.recettes[nv]={...(JOW[nv]||BASES[nv])};
@@ -1564,7 +1566,7 @@ ${contexteConseil()}
 
 Établis son PLAN DE NUTRITION pour les quatre semaines à venir. But sportif : ${p.but}, championnat le ${p.champ||"date inconnue"}. À éviter : ${p.eviter||"rien de signalé"}.
 Repères déjà calculés par l'app, à ne pas modifier : ${journeesType().map(j=>`${j.nom} ${j.k} kcal, P ${j.p} G ${j.g} L ${j.l} g`).join(" ; ")}. Fibres : au moins 25 g par jour.
-Il mange cinq plats Jow par semaine, préparés en plusieurs portions, plus petit-déjeuner et collation : reste compatible.
+Il cuisine un plat Jow chaque soir et mange le reste au déjeuner du lendemain, plus petit-déjeuner et collation : reste compatible.
 - "axes" : deux à quatre priorités, la plus utile en premier. "constat" cite la donnée précise (marqueur et valeur, mesure de la montre, moyenne du journal, tendance de poids). Aucune priorité sans donnée ; un marqueur normal n'est pas un problème.
 - "action" : ce qu'il mange ou change concrètement, avec quantité et fréquence.
 - "sport" : que manger et boire avant, pendant et après, et un jour de tournoi.
@@ -1589,6 +1591,7 @@ function planNutPerime(n){
 }
 function repasPerimes(P){
   if(!planJow(P)||jours2(P.debut,aujourdhui())>6)return "";
+  if(P.mode!=="restes")return "Ces repas prévoient encore de grandes quantités. Passez à un plat par soir, avec le reste le lendemain midi.";
   if(P.sangVu===undefined)return "Ces repas ont été choisis avant l'ajout des fibres, du sel et de l'explication.";
   return (S.profile.sangMaj||0)!==P.sangVu?"Votre prise de sang a changé depuis le choix de ces repas.":(S.profile.santeCtx||"")!==P.ctxVu?"Vos informations de santé ont changé depuis le choix de ces repas."
     :((S.profile.planNut||{}).cree||0)!==(P.planVu||0)?"Votre plan de nutrition a changé depuis le choix de ces repas.":"";
@@ -1656,7 +1659,7 @@ Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
       jours[d].seances.push({moment:String(x.moment||""),type:TYPES.includes(x.type)?x.type:"autre",titre:String(x.titre||"Séance"),min:rd(borne(x.min,5,300,60)),
         rpe:rd(borne(x.rpe,1,10,5)),met:borne(x.met,1.5,11,5),contenu:(Array.isArray(x.contenu)?x.contenu:[]).map(String).slice(0,6)});});
     if(!jours.some(j=>j.seances.length))throw new Error("aucune séance reçue.");
-    S.plan={debut,phase:ph.nom,focus:String(r.focus||""),jours,recettes:{},off:{},avant:S.plan?[...new Set(S.plan.jours.flatMap(j=>j.repas.map(r=>r.r)))].filter(k=>JOW[k]):[]};semJour=null;sauver();
+    S.plan={debut,phase:ph.nom,focus:String(r.focus||""),jours,recettes:{},off:{},veille:S.plan&&S.plan.mode==="restes"&&decale(S.plan.debut,7)===semDebutChoisi()?((S.plan.jours[6].repas.find(r=>r.m==="Dîner")||{}).r||""):"",avant:S.plan?[...new Set(S.plan.jours.flatMap(j=>j.repas.map(r=>r.r)))].filter(k=>JOW[k]):[]};semJour=null;sauver();
   }catch(e){semErreur="Séances : "+String(e.message||e);semOccupe="";ecranAllume(false);if(S.tab==="semaine")rendre();return;}
   semOccupe="";await planifierRepas();
 }
@@ -1664,6 +1667,7 @@ function ciblesPlan(P){const o=cible();return P.jours.map(j=>rd((o.cible+sportNe
 const FORMAT_RECETTE=`{"nom":"","min":20,"kcal":600,"p":45,"g":60,"l":18,"ingredients":[{"nom":"blanc de poulet","q":150,"u":"g|ml|pièce|tranche|c. à soupe","rayon":"Viande & poisson","placard":false}],"etapes":["phrase courte"]}`;
 const regleRepas=()=>{const p=sem();return `Cuisine belge et française simple, ingrédients de chez Colruyt, ${p.cuisine||30} minutes de préparation au maximum. À éviter absolument : ${p.eviter||"rien de signalé"}. Respecte aussi les allergies et traitements indiqués, et la prise de sang.
 Valeurs et quantités pour UNE portion. Noms d'ingrédients génériques et TOUJOURS identiques d'une recette à l'autre, au singulier, sans marque ni préparation. "placard":true pour sel, épices, huile, vinaigre, whey, créatine.`;};
+const semDebutChoisi=()=>semDebut||prochainLundi();
 async function planifierRepas(){
   const P=S.plan;if(!P||semOccupe)return; const o=cible(), c=ciblesPlan(P), p=sem();
   const deja=[...new Set(P.jours.flatMap(j=>j.repas.map(r=>r.r)).concat(P.avant||[]))].filter(k=>JOW[k]);
@@ -1679,30 +1683,35 @@ PLATS (déjeuners et dîners) :
 ${Object.entries(JOW).map(ligne).join("\n")}
 PETITS-DÉJEUNERS :
 ${Object.entries(BASES).filter(([k])=>k[0]==="b").map(ligne).join("\n")}
+DÉJEUNERS SANS RESTE DE LA VEILLE :
+${Object.entries(BASES).filter(([k])=>k[0]==="l").map(ligne).join("\n")}
 COLLATIONS :
 ${Object.entries(BASES).filter(([k])=>k[0]==="s").map(ligne).join("\n")}
 
 À éviter absolument : ${p.eviter||"rien de signalé"}. Retire des listes tout ce qui contredit une allergie, une intolérance, un traitement ou un aliment à éviter.
 Besoins par jour, entraînement compris : ${c.map((x,i)=>"jour "+i+" "+x+" kcal").join(", ")} ; au moins ${o.prot} g de protéines.
-- "plats" : codes de TOUS les plats acceptables, du plus adapté au moins adapté. Les cinq premiers seront cuisinés : plats 1 et 2 mangés du jour 0 au jour 2, plats 3 et 4 du jour 3 au jour 5, plat 5 le jour 6.
-- Dans les cinq premiers : un ou deux poissons, une viande rouge au maximum, les plus riches en glucides les jours les plus chargés, protéines élevées. Applique le plan de nutrition en cours et la prise de sang : sel, graisses saturées, fibres, fer, sucres selon les résultats. ${p.cuisine||30} minutes au maximum, sauf pour le poisson et le jour 6.
+- "plats" : codes de TOUS les plats acceptables, du plus adapté au moins adapté. Les sept premiers seront cuisinés : un par soir à partir du jour ${Math.max(0,jours2(P.debut,aujourdhui()))}, dans l'ordre. Chaque plat est mangé au dîner puis, réchauffé, au déjeuner du lendemain : choisis ceux qui se réchauffent bien.
+- Dans les sept premiers : deux ou trois poissons, deux viandes rouges au maximum, les plus riches en glucides la veille ou le jour des grosses charges, protéines élevées. Applique le plan de nutrition en cours et la prise de sang : sel, graisses saturées, fibres, fer, sucres selon les résultats. ${p.cuisine||30} minutes au maximum, sauf pour un poisson.
 - Plats récents à placer plus loin, pour varier : ${deja.join(", ")||"aucun"}.
-- "petitdej" et "collations" : codes acceptables, du plus adapté au moins adapté.${p.bases?" Garde si possible le même ordre que d'habitude : "+p.bases+".":""}
+- "petitdej", "dejeuners" et "collations" : codes acceptables, du plus adapté au moins adapté.${p.bases?" Garde si possible le même ordre que d'habitude : "+p.bases+".":""}
 Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
 - "pourquoi" : deux ou trois phrases courtes qui relient ce menu à ses résultats, à sa montre ou à ses entraînements, en citant la donnée. Si une donnée manque, dis-le au lieu de l'inventer. Aucun code de plat dans ces phrases.
-{"plats":["j1"],"petitdej":["b1"],"collations":["s1"],"pourquoi":["phrase"]}`,8000,"medium"));
+{"plats":["j1"],"petitdej":["b1"],"dejeuners":["l1"],"collations":["s1"],"pourquoi":["phrase"]}`,8000,"medium"));
     const lire=(v,T,l)=>[...new Set((Array.isArray(v)?v:[]).map(String))].filter(k=>T[k]&&(!l||k[0]===l));
-    const plats=lire(r.plats,JOW), pd=lire(r.petitdej,BASES,"b"), co=lire(r.collations,BASES,"s");
+    const plats=lire(r.plats,JOW), pd=lire(r.petitdej,BASES,"b"), co=lire(r.collations,BASES,"s"), dj=lire(r.dejeuners,BASES,"l");
     if(!plats.length)throw new Error("aucun plat adapté reçu.");
     if(S.plan!==P)return;
     const auj=jours2(P.debut,aujourdhui()), un=(l,n)=>l.length?l[n%Math.min(2,l.length)]:null;
-    P.avant=deja;P.choix={plats,petitdej:pd,collations:co};P.off={};P.ajoutes={};P.pourquoi=phrases(r.pourquoi,3);P.sangVu=S.profile.sangMaj||0;P.ctxVu=S.profile.santeCtx||"";P.planVu=(S.profile.planNut||{}).cree||0;setSem("bases",[...pd,...co].join(", "));
+    P.avant=deja;P.mode="restes";P.choix={plats,petitdej:pd,collations:co,dejeuners:dj};P.off={};P.ajoutes={};P.pourquoi=phrases(r.pourquoi,3);P.sangVu=S.profile.sangMaj||0;P.ctxVu=S.profile.santeCtx||"";P.planVu=(S.profile.planNut||{}).cree||0;setSem("bases",[...pd,...co].join(", "));
     P.jours.forEach((j,i)=>{
       if(i<auj){j.repas.forEach(x=>x.vieux=true);return;}
       j.cible=c[i];
-      const d=k=>plats[k%plats.length], faits=j.repas.filter(x=>x.fait).map(x=>({...x,vieux:true})), pris=m=>faits.some(x=>x.m===m);
-      j.repas=[["Petit-déjeuner",un(pd,i)],["Déjeuner",d(TOURS[i][0])],["Collation",un(co,i)],["Dîner",d(TOURS[i][1])]]
-        .flatMap(([m,k])=>pris(m)?faits.filter(x=>x.m===m):k?[{m,r:k,x:1}]:[]);
+      const deb=Math.max(0,auj), soir=k=>plats[(k-deb)%plats.length], faits=j.repas.filter(x=>x.fait).map(x=>({...x,vieux:true})), pris=m=>faits.some(x=>x.m===m);
+      /* Midi : le reste du dîner de la veille ; à défaut un déjeuner rapide. */
+      const hier=i>deb?null:i===0?P.veille:(P.jours[i-1].repas.find(x=>x.m==="Dîner"&&x.fait&&estPlat(P.recettes[x.r]))||{}).r;
+      const midi=i>deb?{r:soir(i-1)}:hier&&JOW[hier]?{r:hier,reste:true}:{r:un(dj,0)};
+      j.repas=[["Petit-déjeuner",{r:un(pd,i)}],["Déjeuner",midi],["Collation",{r:un(co,i)}],["Dîner",{r:soir(i)}]]
+        .flatMap(([m,o])=>pris(m)?faits.filter(x=>x.m===m):o.r?[{m,x:1,...o}]:[]);
       j.repas.forEach(x=>{if(!x.vieux)P.recettes[x.r]={...(JOW[x.r]||BASES[x.r])};});
       portionsCG(P,i);
     });
