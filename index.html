@@ -262,7 +262,7 @@ const EXOS=[
 ["kb-swing","Kettlebell swing","Cardio",7.5],["corde","Corde à sauter","Cardio",11]];
 const GROUPES=["Jambes","Pectoraux","Dos","Épaules","Biceps","Triceps","Gainage","Cardio"];const MOMENTS=["Petit-déjeuner","Déjeuner","Dîner","Collation"];
 const JOURS=["L","M","M","J","V","S","D"];
-const VERSION="2027.01.02-26";
+const VERSION="2027.01.02-27";
 
 const BADGES=[
  {id:"start",em:"🌱",lab:"Premier jour",test:s=>s.joursSuivis>=1},
@@ -608,7 +608,7 @@ const HABITS=[["Conseiller","#FF8FAE","🩺"],["Poids","#62B6FF","⚖️"],["App
 ["Programme","#62B6FF","🏋️"],["Séances","#7FDB7A","✅"],["Le coach","#A99BFF","🎯"],["Ma séance","#FFB454","🎛"],["Autre","#FF93B5","🏓"],
 ["Nouvelle","#8FDD6B","📏"],["Dernière","#FFB454","📊"],["Courbe","#62B6FF","📉"],["Historique","#A99BFF","🗂"],["Tour","#FF93B5","📏"],["Trophées","#FFD45C","🏆"],
 ["Données","#FF8FAE","⌚️"],["Prises","#FF7A6B","🩸"],["Apple","#62B6FF","🔗"],["Lire","#7FDB7A","💡"],
-["Profil","#5FDDB6","👤"],["Entraînement","#62B6FF","🏋️"],["Analyse","#FFB454","📸"],["Vos","#8FDD6B","📊"],["Synchro","#A99BFF","☁️"],["Sauvegarde","#FFD45C","💾"],["Version","#FF93B5","✨"]];
+["Profil","#5FDDB6","👤"],["Entraînement","#62B6FF","🏋️"],["Analyse","#FFB454","📸"],["Photos","#FF93B5","📐"],["Vos","#8FDD6B","📊"],["Synchro","#A99BFF","☁️"],["Sauvegarde","#FFD45C","💾"],["Version","#FF93B5","✨"]];
 function habiller(){
   document.body.dataset.tab=S.tab;
   document.querySelectorAll("#view .card").forEach(c=>{const t=c.querySelector(".t");if(!t)return;
@@ -1030,7 +1030,7 @@ function mangerRecette(i){const r=recettes[i];
 /* --- Photo & analyse ---
    Claude estime des grammes et des valeurs pour 100 g ; les calories sont calculées ici, et chaque quantité reste modifiable. */
 const LIEUX=["Fait maison","Restaurant","Snack","Emballé"], GRAS=["Peu","Normal","Beaucoup"], ASSIETTES=[["21","Petite 21 cm"],["27","Normale 27 cm"],["30","Grande 30 cm"],["","Bol ou boîte"]];
-const IA_VIDE=()=>({photos:[],texte:"",lieu:"",gras:"",prevu:false,occupe:false,err:"",items:null,questions:[],part:1});
+const IA_VIDE=()=>({photos:[],texte:"",lieu:"",gras:"",prevu:false,repere:true,repereVu:null,occupe:false,err:"",items:null,questions:[],part:1});
 let ia=IA_VIDE();
 /* Plat prévu dans la semaine à ce moment du jour : sa composition connue vaut mieux qu'une image. */
 function platPrevu(){
@@ -1055,11 +1055,31 @@ function chargerPhotos(fichiers){
 function rendreIA(){const z=document.getElementById("zoneIA");if(z)z.innerHTML=zoneIA();}
 function optIA(k,v){ia[k]=ia[k]===v?(k==="prevu"?false:""):v;rendreIA();}
 function setAssiette(v){S.profile.assiette=v;sauver();rendreIA();}
+/* Objet de taille connue, posé à côté de l'assiette : il donne l'échelle exacte de la photo. */
+let repOuvert=false;
+const repere=()=>{const r=S.profile.repere;return r&&r.nom&&r.L>0&&r.l>0?r:null;};
+const dimRep=r=>[r.L,r.l,r.h].filter(x=>x>0).map(x=>String(x).replace(".",",")).join(" × ")+" cm";
+function sauverRepere(){
+  const v=id=>document.getElementById(id).value, L=borne(v("repL"),.5,60,0), l=borne(v("repl"),.5,60,0), h=borne(v("reph"),0,60,0), nom=v("repNom").trim().slice(0,60);
+  if(!nom||!L||!l){toast("Il faut un nom, une longueur et une largeur");return;}
+  S.profile.repere={nom,L:Math.max(L,l),l:Math.min(L,l),h};repOuvert=false;ia.repere=true;sauver();rendre();toast("Objet repère enregistré");
+}
+function formRepere(){
+  const r=S.profile.repere||{}, c=(id,t,v,p)=>`<label><span>${t}</span><input id="${id}" type="text" inputmode="decimal" value="${v?String(v).replace(".",","):""}" placeholder="${p}"></label>`;
+  return `<div class="ok" style="margin-top:8px"><label><span>Objet, avec sa couleur</span><input id="repNom" value="${esc(r.nom||"")}" placeholder="Ex. : porte-cartes noir" style="font-family:var(--sans)"></label>
+    <div class="grid3" style="margin-top:10px">${c("repL","Long. (cm)",r.L,"8,6")}${c("repl","Larg. (cm)",r.l,"5,4")}${c("reph","Épais. (cm)",r.h,"1")}</div>
+    <button class="s" style="width:100%;margin-top:12px" onclick="sauverRepere()">Enregistrer l'objet</button></div>`;
+}
+function blocRepere(){
+  const r=repere();
+  return `<div class="row" style="flex-wrap:wrap;gap:7px">${r?`<button class="chip ${ia.repere?"on":""}" onclick="ia.repere=!ia.repere;rendreIA()">📐 ${esc(r.nom)} · ${dimRep(r)}</button>`:""}
+    <button class="chip" onclick="repOuvert=!repOuvert;rendre()">${repOuvert?"Fermer":r?"Modifier":"📐 Définir mon objet"}</button></div>${repOuvert?formRepere():""}`;
+}
 const puces=(k,l)=>l.map(v=>`<button class="chip ${ia[k]===v?"on":""}" onclick="optIA('${k}','${v}')">${v}</button>`).join("");
 function zoneIA(){
   const n=ia.photos.length, pl=n?platPrevu():null, ass=S.profile.assiette??"27";
   const ligne=(t,h)=>`<div class="u" style="margin:12px 0 7px">${t}</div><div class="row" style="flex-wrap:wrap;gap:7px">${h}</div>`;
-  return `<div class="mut" style="margin-bottom:10px">${n?"Assiette entière, un peu de biais, avec une fourchette à côté. Une deuxième photo prise de côté montre l'épaisseur.":"Photo de l'assiette, description, ou les deux."}</div>
+  return `<div class="mut" style="margin-bottom:10px">${n?"Assiette entière, un peu de biais, avec "+(repere()?"votre objet posé à plat juste à côté":"une fourchette à côté")+". Une deuxième photo prise de côté montre l'épaisseur.":"Photo de l'assiette, description, ou les deux."}</div>
     ${n?`<div class="row" style="margin-bottom:12px">${ia.photos.map((u,i)=>`<div style="position:relative"><img src="${u}" style="width:84px;height:84px;border-radius:14px;object-fit:cover;display:block" alt="Photo ${i+1} du repas">
       <button onclick="ia.photos.splice(${i},1);ia.items=null;rendreIA()" aria-label="Retirer la photo ${i+1}" style="position:absolute;top:-8px;right:-8px;width:30px;height:30px;padding:0;border-radius:99px;font-size:13px;background:#0D181C;color:#fff;border:1px solid var(--line)">✕</button></div>`).join("")}</div>`:""}
     <div class="row">
@@ -1069,6 +1089,7 @@ function zoneIA(){
       <label class="chip" style="cursor:pointer;font-size:17px;padding:9px 12px" aria-label="Choisir dans la photothèque">🖼
         <input type="file" accept="image/*" multiple class="hide" onchange="chargerPhotos(this.files)"></label>`:""}</div>
     ${n&&!ia.items?`${pl?ligne("Plat prévu ce jour",`<button class="chip ${ia.prevu?"on":""}" onclick="optIA('prevu',true)">C'est : ${esc(pl.q.nom)}</button>`):""}
+      <div class="u" style="margin:12px 0 7px">Objet repère sur la photo</div>${blocRepere()}
       ${ligne("Origine",puces("lieu",LIEUX))}
       ${ligne("Huile, beurre, sauce",puces("gras",GRAS))}
       ${ligne("Assiette",ASSIETTES.map(([v,l])=>`<button class="chip ${ass===v?"on":""}" onclick="setAssiette('${v}')">${l}</button>`).join(""))}`:""}
@@ -1077,11 +1098,11 @@ function zoneIA(){
     ${ia.items?blocItems():""}`;
 }
 function consigneIA(){
-  const n=ia.photos.length, pl=ia.prevu&&n?platPrevu():null, ass=S.profile.assiette??"27", co=(S.profile.corrPhoto||[]).slice(-15);
+  const rp=ia.photos.length&&ia.repere?repere():null, n=ia.photos.length, pl=ia.prevu&&n?platPrevu():null, ass=S.profile.assiette??"27", co=(S.profile.corrPhoto||[]).slice(-15);
   return `Tu es diététicien et tu estimes ce que contient réellement ce repas (${moment.toLowerCase()}, Belgique ou nord de la France).
 ${n?`Les ${n>1?n+" photos montrent le même repas sous des angles différents : ne compte rien deux fois":"informations viennent de la photo"}.
 MÉTHODE, dans l'ordre :
-1. Échelle : ${ass?`l'assiette fait environ ${ass} cm de diamètre, bord compris, sauf si la photo montre clairement un autre contenant`:"le repas est dans un bol ou une boîte : sers-toi des couverts et de la main comme repères"}. Une fourchette fait environ 20 cm.
+1. Échelle : ${rp?`un objet de taille connue est posé près de l'assiette : « ${rp.nom} », ${rp.L} cm de long sur ${rp.l} cm de large${rp.h?` et ${rp.h} cm d'épaisseur`:""}, mesures exactes. Repère-le, tiens compte de la perspective, déduis-en la taille réelle du contenant puis des aliments${rp.h?", et sers-toi de son épaisseur pour juger leur hauteur":""}. Cet objet prime sur tout autre repère et n'est pas un aliment. Mets "repereVu" à true si tu l'as trouvé et utilisé, sinon à false. À défaut, `:""}${ass?`l'assiette fait environ ${ass} cm de diamètre, bord compris, sauf si la photo montre clairement un autre contenant`:"le repas est dans un bol ou une boîte : sers-toi des couverts et de la main comme repères"}. Une fourchette fait environ 20 cm.
 2. Composants : sépare chaque aliment, y compris sauce, fromage, pain, boisson et accompagnement.
 3. Quantité : estime pour chacun la surface occupée et l'épaisseur, puis le poids en grammes tel que servi (cuit si cuit, sans os ni déchets). Ne te rabats pas sur une portion standard : les grandes assiettes sont souvent sous-estimées.
 4. Matière grasse de cuisson et d'assaisonnement : compte-la dans une ligne séparée si le plat en contient probablement, même si elle ne se voit pas.
@@ -1093,7 +1114,7 @@ ${pl?`Plat connu : « ${pl.q.nom} ». Une portion de la recette : ${rd(pl.q.kcal
 ${co.length?`Corrections passées de cette personne (ton estimation → quantité réelle). Tiens-en compte si un écart se répète : ${co.map(c=>`${c.n} ${c.e} → ${c.c} g`).join(" ; ")}.`:""}
 Réponds UNIQUEMENT avec cet objet JSON, sans texte autour :
 {"items":[{"nom":"Riz blanc cuit","g":180,"gMin":150,"gMax":220,"kcal100":130,"p100":2.7,"g100":28,"l100":0.3}],
-"questions":[{"i":0,"texte":"question courte","options":[{"lib":"réponse courte","g":10}]}]}
+"questions":[{"i":0,"texte":"question courte","options":[{"lib":"réponse courte","g":10}]}]${rp?',"repereVu":true':""}}
 g = ta meilleure estimation du poids servi ; gMin et gMax = fourchette plausible ; *100 = valeurs pour 100 g de l'aliment tel que servi.
 questions : 0 à 2, seulement si la réponse change le total de plus de 60 kcal et ne se voit pas. i = numéro de l'item concerné, à partir de 0. Chaque option donne le poids g de cet item (0 s'il est absent) et, si la nature de l'aliment change, aussi kcal100, p100, g100, l100. 2 à 4 options.
 Si rien n'est identifiable, renvoie {"items":[],"questions":[]}.`;
@@ -1111,10 +1132,11 @@ async function analyser(){
   try{
     const consigne=consigneIA(), contenu=moi.photos.length
       ?[...moi.photos.flatMap((u,i)=>[{type:"text",text:`Photo ${i+1} :`},{type:"image",source:{type:"base64",media_type:"image/jpeg",data:u.split(",")[1]}}]),{type:"text",text:consigne}]:consigne;
+    const avecRep=!!(moi.photos.length&&moi.repere&&repere());
     const r=extraireJSON(await claude(contenu,12000,"high"));
     const l=(Array.isArray(r.items)?r.items:[]).slice(0,20).map(lireItem);
     if(!l.length)throw new Error("Aucun aliment reconnu. Ajoutez une précision écrite ou une photo plus nette.");
-    moi.items=l;moi.part=1;
+    moi.items=l;moi.part=1;moi.repereVu=avecRep?r.repereVu===true:null;
     moi.questions=(Array.isArray(r.questions)?r.questions:[]).filter(q=>q&&l[q.i]&&Array.isArray(q.options)&&q.options.length>1).slice(0,2)
       .map(q=>({i:q.i,texte:String(q.texte||"").slice(0,160),options:q.options.slice(0,4).map(o=>({...o,lib:String(o.lib||"").slice(0,60)})),rep:null}));
   }catch(e){moi.err=String(e.message||e);}
@@ -1131,6 +1153,7 @@ function totalTxt(){const t=totalIA(), a=Math.round(t.a/10)*10, b=Math.round(t.b
     <div class="mut" style="text-align:right">${b-a>=20?`entre ${a} et ${b}<br>`:""}P ${rd(t.p)} · G ${rd(t.g)} · L ${rd(t.l)} g</div></div>`;}
 function blocItems(){
   return `<div class="ok" style="padding:14px"><div id="iaTotal">${totalTxt()}</div>
+    ${ia.repereVu===true?`<div class="mut" style="margin-top:6px">📐 Échelle prise sur votre objet</div>`:ia.repereVu===false?`<div class="warn">Objet repère non trouvé sur la photo : l'échelle est moins sûre. Posez-le à plat, entièrement visible, à côté de l'assiette.</div>`:""}
     ${ia.questions.map((q,n)=>`<div style="margin-top:14px"><div style="font-weight:600;font-size:14px;margin-bottom:7px">${esc(q.texte)}</div>
       <div class="row" style="flex-wrap:wrap;gap:7px">${q.options.map((o,k)=>`<button class="chip ${q.rep===k?"on":""}" onclick="repondreIA(${n},${k})">${esc(o.lib)}</button>`).join("")}</div></div>`).join("")}
     <div style="margin-top:12px">${ia.items.map((it,i)=>`<div class="item" style="gap:8px"><div style="flex:1;min-width:0"><div style="font-weight:500;font-size:14.5px">${esc(it.nom)}</div><div class="mut" id="iaK${i}">${rd(kcalIt(it))} kcal</div></div>
@@ -2576,6 +2599,9 @@ function vProfil(){
     <div id="testOut"></div>
     <div class="mut" style="margin-top:10px">Stockée en clair dans ce navigateur, envoyée uniquement à api.anthropic.com.
       Utilisez une clé dédiée, révocable séparément.</div></div>
+
+  <div class="card"><div class="t">Photos de repas</div>
+    <div class="mut" style="margin-bottom:10px">Un objet que vous avez toujours sur vous, posé à côté de l'assiette, donne l'échelle de la photo.</div>${blocRepere()}</div>
 
   <div class="card"><div class="t">Vos repères</div><div class="grid2">
     <div><div class="u">Métabolisme de base</div><div class="num n2">${o.mb}</div></div>
