@@ -262,7 +262,7 @@ const EXOS=[
 ["kb-swing","Kettlebell swing","Cardio",7.5],["corde","Corde à sauter","Cardio",11]];
 const GROUPES=["Jambes","Pectoraux","Dos","Épaules","Biceps","Triceps","Gainage","Cardio"];const MOMENTS=["Petit-déjeuner","Déjeuner","Dîner","Collation"];
 const JOURS=["L","M","M","J","V","S","D"];
-const VERSION="2027.01.02-27";
+const VERSION="2027.01.02-28";
 
 const BADGES=[
  {id:"start",em:"🌱",lab:"Premier jour",test:s=>s.joursSuivis>=1},
@@ -299,10 +299,10 @@ const DEFAUT={sexe:"H",age:40,taille:178,activite:1.375,objectif:"perte",rythme:
               doseWhey:30,doseCreatine:5,semaine:{},santeCtx:"",conseilAuto:"oui",sang:[],sangMaj:0,planNut:null,vus:[],sbUrl:"",sbKey:""};
 let AUTH=null;                              // {access_token, refresh_token, expires_at, user_id, email}
 let SYNC={etat:"off",msg:"",dernier:0};     // off | ok | occupe | erreur
-let S={profile:{...DEFAUT},mesures:[],journal:{},perfs:{},courses:[],listeFusion:[],coach:null,conseil:null,plan:null,jour:aujourdhui(),tab:"bilan",sousOnglet:"mesures"};
+let S={profile:{...DEFAUT},mesures:[],journal:{},perfs:{},courses:[],listeFusion:[],coach:null,conseil:null,plan:null,chats:{},jour:aujourdhui(),tab:"bilan",sousOnglet:"mesures"};
 let tSave=null;
 function sauver(){clearTimeout(tSave);tSave=setTimeout(async()=>{
-  await dbSet("core",{profile:S.profile,mesures:S.mesures,perfs:S.perfs,courses:S.courses,listeFusion:S.listeFusion,coach:S.coach,conseil:S.conseil,plan:S.plan});
+  await dbSet("core",{profile:S.profile,mesures:S.mesures,perfs:S.perfs,courses:S.courses,listeFusion:S.listeFusion,coach:S.coach,conseil:S.conseil,plan:S.plan,chats:S.chats});
   await dbSet("journal",S.journal);
   planifierSync();},250);}
 /* Horodatage local : sert d'arbitre face au champ maj distant. */
@@ -518,16 +518,17 @@ async function synchroniser(silencieux){
   if(SYNC.etat==="occupe")return;
   SYNC={...SYNC,etat:"occupe",msg:"Synchronisation…"};majBandeauSync();
   try{
-    const d=versDistant();
+    const d=versDistant(), p0=JSON.stringify(S.profile);
     for(const t of ["profil","mesures","journal","perfs"])
       if(d[t].length) await sbREST(t,{method:"POST",upsert:true,body:d[t]});
     let recus=0;
     for(const t of ["profil","mesures","journal","perfs"]){
       const l=await sbREST(t,{query:"?select=*"});
+      if(t==="profil"&&JSON.stringify(S.profile)!==p0)continue; // modifié pendant l'échange : la version locale gagne
       recus+=fusionnerDistant(t,l);
     }
     const nMontre=await recevoirMontre();
-    await dbSet("core",{profile:S.profile,mesures:S.mesures,perfs:S.perfs,courses:S.courses,listeFusion:S.listeFusion,coach:S.coach,conseil:S.conseil,plan:S.plan});
+    await dbSet("core",{profile:S.profile,mesures:S.mesures,perfs:S.perfs,courses:S.courses,listeFusion:S.listeFusion,coach:S.coach,conseil:S.conseil,plan:S.plan,chats:S.chats});
     await dbSet("journal",S.journal);
     SYNC={etat:"ok",msg:"À jour",dernier:Date.now()};
     const saisie=/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||"");
@@ -604,7 +605,7 @@ const MOM={"Petit-déjeuner":["#FFD45C","☀️"],"Déjeuner":["#7FDB7A","🥗"]
 /* Couleur et pictogramme de chaque carte, d'après le début de son titre. */
 const HABITS=[["Conseiller","#FF8FAE","🩺"],["Poids","#62B6FF","⚖️"],["Apports","#FFB454","🔥"],["Raccourcis","#A99BFF","⚡"],
 ["Mon plan","#7FDB7A","🥦"],["Préparer","#A99BFF","🗓"],["Du ","#62B6FF","📋"],["Courses","#FFB454","🛒"],
-["Journal","#FFB454","📸"],["Compléments","#62B6FF","💊"],["Idées","#7FDB7A","👨‍🍳"],["Liste","#FF93B5","🛒"],
+["Mon entraîneur","#7FDB7A","🏓"],["Mon nutritionniste","#FF93B5","🥑"],["Mon programme","#A99BFF","🧭"],["Au programme","#62B6FF","📋"],["Journal","#FFB454","📸"],["Compléments","#62B6FF","💊"],["Idées","#7FDB7A","👨‍🍳"],["Liste","#FF93B5","🛒"],
 ["Programme","#62B6FF","🏋️"],["Séances","#7FDB7A","✅"],["Le coach","#A99BFF","🎯"],["Ma séance","#FFB454","🎛"],["Autre","#FF93B5","🏓"],
 ["Nouvelle","#8FDD6B","📏"],["Dernière","#FFB454","📊"],["Courbe","#62B6FF","📉"],["Historique","#A99BFF","🗂"],["Tour","#FF93B5","📏"],["Trophées","#FFD45C","🏆"],
 ["Données","#FF8FAE","⌚️"],["Prises","#FF7A6B","🩸"],["Apple","#62B6FF","🔗"],["Lire","#7FDB7A","💡"],
@@ -787,6 +788,7 @@ function vRepas(){
     <div class="line" style="margin-top:18px;padding-top:16px">
       <div id="zoneIA">${zoneIA()}</div>
     </div></div>
+    ${carteChat("repas")}
     ${carteComplements()}
     ${carteRecettes()}
     ${carteCourses()}
@@ -1202,8 +1204,8 @@ function programme(){
 }
 function vSport(){
   const j=jourData(),p=S.profile,plan=programme(),s=stats();
-  return `<div class="card">
-    <div class="between" style="margin-bottom:6px"><div class="t" style="margin:0">Programme</div>
+  const salle=`<div class="card">
+    <div class="between" style="margin-bottom:6px"><div class="t" style="margin:0">Programme de salle type</div>
       <div class="num n3" style="color:var(--out)">${s.seances} <span class="u">séances au total</span></div></div>
     <div class="mut" style="margin-bottom:6px">${p.materiel.includes("salle")
       ?`${p.jours<=2?"Full body":p.jours===3?"Push / Pull / Jambes":p.jours===4?"Haut / Bas alterné":"Découpage mixte"}
@@ -1224,6 +1226,11 @@ function vSport(){
         <span class="mut">min</span>
         <button style="margin-left:auto" onclick="faite('${sc.id}',${i})">Fait ✓</button></div></div>`).join("")}</div>
 
+    ${carteCoach()}
+    ${carteALaCarte()}`;
+  return `${carteChat("sport")}
+    ${cartePrevu()}
+    ${carteProgramme()}
     <div class="card"><div class="between" style="margin-bottom:2px">
       <div class="t" style="margin:0">Séances du jour</div>
       <div class="num n3" style="color:var(--out)">${rd(somme(j.seances,"kcal"))} <span class="u">kcal</span></div></div>
@@ -1233,16 +1240,16 @@ function vSport(){
         <button class="icon" onclick="suppSeance(${x.id})" aria-label="Retirer">✕</button></div></div>`).join("")
         :`<div class="mut" style="padding-top:8px">Rien encore aujourd'hui.</div>`}</div>
 
-    ${carteCoach()}
-    ${carteALaCarte()}
-
     <div class="card"><div class="t">Autre entraînement</div>      <div class="mut" style="margin-bottom:12px">Décrivez ce que vous avez fait — padel, jardinage, randonnée,
         une séance improvisée. L'estimation tient compte de votre poids (${poidsActuel()} kg).</div>
       <input id="libre" placeholder="1 h de padel en double, rythme soutenu" style="font-family:var(--sans)">
       <div class="row" style="margin-top:10px">
         <input id="libreMin" type="number" inputmode="numeric" placeholder="min" style="width:90px" aria-label="Durée en minutes">
         <button id="btnLibre" onclick="estimerSeance()" style="flex:1">Estimer les calories</button></div>
-      <div id="libreOut"></div></div>`;
+      <div id="libreOut"></div></div>
+
+    <details ${salleOuverte?"open":""} ontoggle="salleOuverte=this.open"><summary style="cursor:pointer;font-weight:600;padding:8px 2px">🏋️ Salle : programme type, point du coach, séance à la carte</summary>
+      <div style="display:flex;flex-direction:column;gap:14px;margin-top:10px">${salle}</div></details>`;
 }
 /* ================================================================
    CONSEILLER QUOTIDIEN
@@ -1410,7 +1417,8 @@ const JOURS_L=["Lundi","Mardi","Mercredi","Jeudi","Vendredi","Samedi","Dimanche"
 const SEM_DEFAUT={but:"Champion de Belgique de pickleball en simple",champ:"2027-04-17",dupr:3.7,duprBut:5,heures:9,muscu:2,
   fixes:"Badminton détente le mardi soir",
   axes:"Service agressif, retours profonds, déplacements latéraux, points construits au drive, lob offensif. À corriger : revers, jeu rapide au filet.",
-  personnes:2,cuisine:30,eviter:"",cycle:""};
+  personnes:2,cuisine:30,eviter:"",cycle:"",machine:"2027-01-15",consignesSport:"",
+  consignesRepas:"Pas de cuisine le soir du badminton. Déjeuner préparé à la maison, à emporter. Une collation chaque après-midi, vers 16 h."};
 const sem=()=>({...SEM_DEFAUT,...(S.profile.semaine||{})});
 const SEM_NUM=["dupr","duprBut","heures","muscu","personnes","cuisine"];
 function setSem(k,v){S.profile.semaine={...(S.profile.semaine||{}),[k]:SEM_NUM.includes(k)?(v===""?null:nombre(v)):v};sauver();}
@@ -1422,6 +1430,7 @@ function phase(debut){
     if(reste<=1)return {nom:"Affûtage",charge:.5,txt:"semaine du championnat : volume divisé par deux, intensité courte, sommeil",reste};
     if(reste===2)return {nom:"Affûtage",charge:.7,txt:"volume réduit, matchs au rythme de compétition",reste};
   }
+  const f=phaseProg(decale(debut,3)); if(f)return {nom:f.nom,charge:1,heures:f.heures,muscu:f.muscu,txt:f.but,contenu:f.contenu,reste};
   const t=[["Reprise",.8,"80 % de la charge, technique propre"],["Reprise",.8,"80 % de la charge, technique propre"],
     ["Charge",1,"volume complet"],["Charge",1,"volume complet"],["Pic",1.1,"semaine la plus exigeante"],
     ["Allégée",.6,"récupération et tests : profondeur du service et du retour, dinks au mur, fautes à la machine, vitesse latérale"]][c];
@@ -1461,7 +1470,7 @@ function vSemaine(){
       <div style="display:grid;gap:10px;margin-top:12px">${ch("but","Objectif")}
       <div class="grid2">${ch("champ","Date du championnat","date")}${ch("heures","Pickleball, h/semaine")}${ch("dupr","DUPR actuel")}${ch("duprBut","DUPR visé")}
         ${ch("muscu","Séances de salle")}${ch("cuisine","Cuisine max, min")}${ch("personnes","Personnes au dîner")}</div>
-      ${ch("fixes","Activités fixes")}${ch("axes","Priorités techniques")}${ch("eviter","Aliments à éviter ou détestés")}</div></details></div>
+      ${ch("machine","Arrivée de la machine à balles","date")}${ch("fixes","Activités fixes")}${ch("axes","Priorités techniques")}${ch("eviter","Aliments à éviter ou détestés")}${ch("consignesSport","Consignes d'entraînement")}${ch("consignesRepas","Consignes de repas")}</div></details></div>
   ${P?blocPlan(P):""}`;
 }
 const COUL_T={match:"var(--hot)",technique:"var(--out)",robot:"#7FB2C9",muscu:"var(--in)"};
@@ -1482,13 +1491,9 @@ function blocPlan(P){
     <div class="row" style="gap:5px">${JOURS.map((l,n)=>{const d=P.jours[n], dw=(new Date(decale(P.debut,n)+"T12:00:00").getDay()+6)%7;return `<button class="chip ${n===i?"on":""}" style="flex:1;padding:8px 0;border-radius:12px" onclick="semJour=${n};rendre()">
       ${JOURS[dw]}<br><span style="font-size:11px">${d.seances.length?(d.seances.every(x=>x.fait)?"✓":"●".repeat(Math.min(3,d.seances.length))):"·"}</span></button>`;}).join("")}</div>
     <div style="font-weight:700;margin:16px 0 4px;text-transform:capitalize">${dateFr(date)}</div>
-    ${j.seances.length?j.seances.map((x,n)=>`<div style="border-top:1px solid var(--line);padding:12px 0">
-      <div class="between" style="align-items:flex-start"><div><div class="u" style="color:${COUL_T[x.type]||"var(--mut)"}">${esc(x.moment||"")} · ${x.min} min · effort ${x.rpe}/10</div>
-        <div style="font-weight:700;font-size:16px">${esc(x.titre)}</div></div>
-        <div class="row" style="gap:4px"><button class="${x.fait?"ghost ":""}s" ${futur?"disabled":""} onclick="faitPlan(${i},${n})">${x.fait?"✓ Fait":"Fait"}</button>
-          ${x.fait?"":`<button class="icon" onclick="supprimerSeance(${i},${n})" aria-label="Supprimer la séance">✕</button>`}</div></div>
-      <ul style="margin:8px 0 0;padding-left:18px;font-size:14px;line-height:1.6">${x.contenu.map(c=>`<li>${esc(c)}</li>`).join("")}</ul></div>`).join("")
+    ${j.seances.length?j.seances.map((x,n)=>ligneSeance(x,i,n,futur)).join("")
       :`<div class="ok">Repos. Marche, mobilité, sommeil : c'est là que la charge devient du progrès.</div>`}
+    <button class="ghost s" style="width:100%;margin-top:10px" onclick="ouvrirChat('sport')">💬 Adapter mes séances</button>
     ${perime?`<div class="warn">${perime}<button class="s" style="display:block;margin-top:9px" onclick="adapterRepas()" ${semOccupe||nutOccupe?"disabled":""}>Adapter les repas</button></div>`:""}
     ${(P.pourquoi||[]).length?`<details style="margin-top:14px"><summary style="cursor:pointer;font-weight:600;font-size:14px">Pourquoi ces plats ?</summary><ul style="margin:8px 0 0;padding-left:18px;font-size:14px;line-height:1.6">${P.pourquoi.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></details>`:""}
     <div class="between" style="margin-top:14px"><div class="u">Repas</div><div class="mut">${rd(tot.k)} kcal · ${rd(tot.p)} g de protéines${tot.f&&planJow(P)?" · "+rd(tot.f)+" g de fibres":""}${j.cible?" · visé "+j.cible:""}</div></div>
@@ -1504,7 +1509,8 @@ function blocPlan(P){
         <ol style="margin:6px 0;padding-left:18px">${q.etapes.map(e=>`<li>${esc(e)}</li>`).join("")}</ol>
         <div class="row" style="gap:7px"><button class="s" ${futur||r.fait?"disabled":""} onclick="mangePlan(${i},${n})">J'ai mangé ça</button>
           <button class="ghost s" onclick="changerRepas(${i},${n})" ${semOccupe||r.fait||r.vieux?"disabled":""}>Changer</button></div></div></details>`;}).join("")
-      :`<div class="mut" style="padding:8px 0">Repas non créés.</div><button class="s" onclick="planifierRepas()" ${semOccupe?"disabled":""}>Créer les repas</button>`}</div>
+      :`<div class="mut" style="padding:8px 0">Repas non créés.</div><button class="s" onclick="planifierRepas()" ${semOccupe?"disabled":""}>Créer les repas</button>`}
+    ${j.repas.length?`<button class="ghost s" style="width:100%;margin-top:10px" onclick="ouvrirChat('repas')">💬 Adapter mes repas</button>`:""}</div>
   ${j.repas.length||P.jours.some(d=>d.repas.length)?(planCG(P)?blocCoursesCG(P):blocCourses(P)):""}`;
 }
 function cuisineTxt(P,i,n){
@@ -1649,7 +1655,7 @@ let semOuvert="";
 function portion(i,n,x){semOuvert=i+"-"+n;S.plan.jours[i].repas[n].x=x;sauver();rendre();}
 /* Remplacer sans appel : le suivant de la liste que Claude a jugée adaptée. */
 function changerCG(i,n){
-  const P=S.plan, r=P.jours[i].repas[n], vieux=r.r, plat=estPlat(P.recettes[vieux]), tous=P.jours.flatMap(j=>j.repas), choix=(P.choix||{})[plat?"plats":r.m==="Collation"?"collations":r.m==="Déjeuner"?"dejeuners":"petitdej"]||[];
+  const P=S.plan, r=P.jours[i].repas[n], vieux=r.r, plat=estPlat(P.recettes[vieux]), tous=P.jours.flatMap(j=>j.repas), choix=(P.choix||{})[plat?"plats":r.m==="Collation"?"collations":vieux[0]==="l"?"dejeuners":"petitdej"]||[];
   if(plat&&(r.reste||tous.some(x=>x.r===vieux&&x.m==="Dîner"&&(x.fait||x.vieux))))return toast("Ce plat est déjà cuisiné : mangez le reste ou notez un autre repas");
   const pos=choix.indexOf(vieux), suite=choix.slice(pos+1).concat(choix.slice(0,Math.max(0,pos))), nv=suite.find(k=>!plat||!tous.some(x=>x.r===k));
   if(!nv||nv===vieux)return toast("Pas d'autre choix adapté pour l'instant");
@@ -1752,7 +1758,8 @@ Tu es aussi l'entraîneur de pickleball et le préparateur physique de cette per
 ${contexteConseil()}
 
 SEMAINE À PLANIFIER : du ${dateFr(debut)} au ${dateFr(decale(debut,6))}. Le jour 0 est un ${dateFr(debut,{weekday:"long"})}.
-Phase : ${ph.nom} (${ph.txt}). Volume de pickleball visé : ${rd(p.heures*ph.charge,1)} h. Séances de salle (Basic-Fit) : ${p.muscu}.
+Phase : ${ph.nom} (${ph.txt}).${ph.contenu?" Contenu prévu : "+ph.contenu.join(" ; ")+".":""} Volume de pickleball visé : ${rd(ph.heures??p.heures*ph.charge,1)} h. Séances de salle (Basic-Fit) : ${ph.muscu??p.muscu}.
+Aucune séance avec la machine à balles avant le ${p.machine||"jour de sa réception"}.
 Activités fixes : ${p.fixes||"aucune"}.
 Contraintes et état cette semaine, PRIORITAIRES : ${semNote||"rien de signalé"}.
 
@@ -1768,12 +1775,9 @@ Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
 {"focus":"deux phrases : priorité de la semaine et pourquoi",
  "seances":[{"jour":0,"moment":"soir","type":"match|technique|robot|muscu|cardio|mobilite|badminton","titre":"","min":90,"rpe":6,"met":6,"contenu":["bloc chiffré"]}]}
 "jour" va de 0 à 6. Cinq lignes de contenu au maximum par séance.`,12000));
-    const jours=[...Array(7)].map(()=>({seances:[],repas:[]}));
-    (Array.isArray(r.seances)?r.seances:[]).forEach(x=>{const d=Math.round(nombre(x.jour)??-1);if(d<0||d>6)return;
-      jours[d].seances.push({moment:String(x.moment||""),type:TYPES.includes(x.type)?x.type:"autre",titre:String(x.titre||"Séance"),min:rd(borne(x.min,5,300,60)),
-        rpe:rd(borne(x.rpe,1,10,5)),met:borne(x.met,1.5,11,5),contenu:(Array.isArray(x.contenu)?x.contenu:[]).map(String).slice(0,6)});});
+    const jours=lireSeances(r.seances).map(l=>({seances:l,repas:[]}));
     if(!jours.some(j=>j.seances.length))throw new Error("aucune séance reçue.");
-    S.plan={debut,phase:ph.nom,focus:String(r.focus||""),jours,recettes:{},off:{},veille:S.plan&&S.plan.mode==="restes"&&decale(S.plan.debut,7)===semDebutChoisi()?((S.plan.jours[6].repas.find(r=>r.m==="Dîner")||{}).r||""):"",avant:S.plan?[...new Set(S.plan.jours.flatMap(j=>j.repas.map(r=>r.r)))].filter(k=>JOW[k]):[]};semJour=null;sauver();
+    S.plan=nouvelleSemaine(debut,ph,r.focus,jours);semJour=null;sauver();
   }catch(e){semErreur="Séances : "+String(e.message||e);semOccupe="";ecranAllume(false);if(S.tab==="semaine")rendre();return;}
   semOccupe="";await planifierRepas();
 }
@@ -1807,23 +1811,25 @@ Besoins par jour, entraînement compris : ${c.map((x,i)=>"jour "+i+" "+x+" kcal"
 - "plats" : codes de TOUS les plats acceptables, du plus adapté au moins adapté. Les sept premiers seront cuisinés : un par soir à partir du jour ${Math.max(0,jours2(P.debut,aujourdhui()))}, dans l'ordre. Chaque plat est mangé au dîner puis, réchauffé, au déjeuner du lendemain : choisis ceux qui se réchauffent bien.
 - Dans les sept premiers : deux ou trois poissons, deux viandes rouges au maximum, les plus riches en glucides la veille ou le jour des grosses charges, protéines élevées. Applique le plan de nutrition en cours et la prise de sang : sel, graisses saturées, fibres, fer, sucres selon les résultats. ${p.cuisine||30} minutes au maximum, sauf pour un poisson.
 - Plats récents à placer plus loin, pour varier : ${deja.join(", ")||"aucun"}.
+- "sansCuisine" : numéros des jours où les consignes de repas excluent de cuisiner le soir ; ces soirs-là reçoivent un repas rapide. [] s'il n'y en a pas.
 - "petitdej", "dejeuners" et "collations" : codes acceptables, du plus adapté au moins adapté.${p.bases?" Garde si possible le même ordre que d'habitude : "+p.bases+".":""}
 Réponds UNIQUEMENT en JSON compact, sans balises Markdown :
 - "pourquoi" : deux ou trois phrases courtes qui relient ce menu à ses résultats, à sa montre ou à ses entraînements, en citant la donnée. Si une donnée manque, dis-le au lieu de l'inventer. Aucun code de plat dans ces phrases.
-{"plats":["j1"],"petitdej":["b1"],"dejeuners":["l1"],"collations":["s1"],"pourquoi":["phrase"]}`,8000,"medium"));
+{"plats":["j1"],"petitdej":["b1"],"dejeuners":["l1"],"collations":["s1"],"sansCuisine":[],"pourquoi":["phrase"]}`,8000,"medium"));
     const lire=(v,T,l)=>[...new Set((Array.isArray(v)?v:[]).map(String))].filter(k=>T[k]&&(!l||k[0]===l));
     const plats=lire(r.plats,JOW), pd=lire(r.petitdej,BASES,"b"), co=lire(r.collations,BASES,"s"), dj=lire(r.dejeuners,BASES,"l");
     if(!plats.length)throw new Error("aucun plat adapté reçu.");
     if(S.plan!==P)return;
+    const libre=new Set((Array.isArray(r.sansCuisine)?r.sansCuisine:[]).map(Number).filter(d=>d>=0&&d<=6&&dj.length).slice(0,4));
     const auj=jours2(P.debut,aujourdhui()), un=(l,n)=>l.length?l[n%Math.min(2,l.length)]:null;
     P.avant=deja;P.mode="restes";P.choix={plats,petitdej:pd,collations:co,dejeuners:dj};P.off={};P.ajoutes={};P.pourquoi=phrases(r.pourquoi,3);P.sangVu=S.profile.sangMaj||0;P.ctxVu=S.profile.santeCtx||"";P.planVu=(S.profile.planNut||{}).cree||0;setSem("bases",[...pd,...co].join(", "));
     P.jours.forEach((j,i)=>{
       if(i<auj){j.repas.forEach(x=>x.vieux=true);return;}
       j.cible=c[i];
-      const deb=Math.max(0,auj), soir=k=>plats[(k-deb)%plats.length], faits=j.repas.filter(x=>x.fait).map(x=>({...x,vieux:true})), pris=m=>faits.some(x=>x.m===m);
+      const deb=Math.max(0,auj), soir=k=>{if(libre.has(k))return dj[0];let n=0;for(let d=deb;d<k;d++)if(!libre.has(d))n++;return plats[n%plats.length];}, faits=j.repas.filter(x=>x.fait).map(x=>({...x,vieux:true})), pris=m=>faits.some(x=>x.m===m);
       /* Midi : le reste du dîner de la veille ; à défaut un déjeuner rapide. */
       const hier=i>deb?null:i===0?P.veille:(P.jours[i-1].repas.find(x=>x.m==="Dîner"&&x.fait&&estPlat(P.recettes[x.r]))||{}).r;
-      const midi=i>deb?{r:soir(i-1)}:hier&&JOW[hier]?{r:hier,reste:true}:{r:un(dj,0)};
+      const midi=i>deb?{r:libre.has(i-1)?un(dj,1):soir(i-1)}:hier&&JOW[hier]?{r:hier,reste:true}:{r:un(dj,0)};
       j.repas=[["Petit-déjeuner",{r:un(pd,i)}],["Déjeuner",midi],["Collation",{r:un(co,i)}],["Dîner",{r:soir(i)}]]
         .flatMap(([m,o])=>pris(m)?faits.filter(x=>x.m===m):o.r?[{m,x:1,...o}]:[]);
       j.repas.forEach(x=>{if(!x.vieux)P.recettes[x.r]={...(JOW[x.r]||BASES[x.r])};});
@@ -1881,6 +1887,270 @@ Réponds UNIQUEMENT en JSON compact : ${FORMAT_RECETTE}`,4000)));
   semOccupe="";if(S.tab==="semaine")rendre();
 }
 
+/* ================================================================
+   DISCUSSIONS — entraîneur (onglet Sport) et nutritionniste (onglet Repas)
+   Claude répond et peut proposer des changements. Rien ne change sans un appui sur « Appliquer ».
+   ================================================================ */
+const CHATS={
+  sport:{titre:"Mon entraîneur",place:"Ex. : mollet raide, pas de match cette semaine",intro:"Parlez de votre forme, de vos contraintes ou de ce que vous voulez travailler. Les changements proposés s'appliquent quand vous les validez.",
+    idees:[["Remise en condition avant la machine","Je n'ai pas encore ma machine à balles. D'ici là, je veux une remise en condition avec du cardio, tournée vers le 5.0 en simple le plus vite possible. Fais-moi un programme par phases jusqu'au championnat, puis la première semaine."],
+      ["Je suis fatigué","Je me sens fatigué aujourd'hui. Regarde mes données et adapte les prochains jours."],["J'ai un match ou un tournoi","J'ai un match à préparer. Demande-moi ce qu'il te faut, puis adapte ma semaine."]]},
+  repas:{titre:"Mon nutritionniste",place:"Ex. : resto jeudi soir, encore faim à 17 h",intro:"Parlez de vos envies, de votre faim, de vos imprévus. Il connaît votre menu, votre plan de nutrition et vos séances.",
+    idees:[["J'ai faim vers 16-17 h","J'ai souvent faim vers 16-17 h. Regarde ce que je mange et adapte mes journées."],["Je mange dehors ce soir","Je mange au restaurant ce soir. Adapte le menu et dis-moi quoi choisir."],["Adapter à mes séances","Adapte mes repas à mes séances de la semaine : avant, pendant et après."]]}};
+const chatNote={sport:"",repas:""}, chatErr={sport:"",repas:""}, chatOuvert={sport:false,repas:false};
+let chatOccupe="", chatAvant=null, salleOuverte=false;
+const fil=q=>((S.chats=S.chats||{})[q]=S.chats[q]||[]);
+const estDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(String(v||""))&&!isNaN(new Date(v+"T12:00:00"));
+const txt=(v,n)=>typeof v==="string"?v.trim().slice(0,n):"";
+/* --- programme par phases --- */
+const programmeTxt=()=>{const l=S.profile.programme||[];return l.length?l.map(f=>`${f.nom} (${f.du} → ${f.au}) : ${f.but} ${f.heures} h de pickleball et ${f.muscu} séance(s) de salle par semaine. ${f.contenu.join(" ; ")}`).join("\n"):"Aucun.";};
+const phaseProg=k=>(S.profile.programme||[]).find(f=>f.du<=k&&k<=f.au);
+function lireProgramme(v){
+  return (Array.isArray(v)?v:[]).filter(f=>f&&estDate(f.du)&&estDate(f.au)&&f.du<=f.au&&txt(f.nom,60)).slice(0,8)
+    .map(f=>({nom:txt(f.nom,60),du:f.du,au:f.au,but:txt(f.but,300),heures:borne(f.heures,0,25,0),muscu:rd(borne(f.muscu,0,7,0)),contenu:phrases(f.contenu,6)})).sort((a,b)=>a.du.localeCompare(b.du));
+}
+function carteProgramme(){
+  const l=S.profile.programme||[], auj=aujourdhui(), d=k=>dateFr(k,{day:"numeric",month:"short"}); if(!l.length)return "";
+  return `<div class="card"><div class="t">Mon programme</div>${l.map(f=>{const ici=f.du<=auj&&auj<=f.au;return `<details ${ici?"open":""} style="border-top:1px solid var(--line);padding:11px 0;${f.au<auj?"opacity:.55":""}"><summary style="cursor:pointer;list-style:none">
+      <div class="u" style="${ici?"color:var(--out)":""}">${d(f.du)} → ${d(f.au)}${ici?" · en cours":f.au<auj?" · terminé":""}</div><div style="font-weight:700;font-size:16px">${esc(f.nom)}</div></summary>
+      <div style="font-size:14px;line-height:1.55;margin-top:6px">${esc(f.but)}</div><div class="mut" style="margin:5px 0">${String(f.heures).replace(".",",")} h de pickleball · ${f.muscu} séance${f.muscu>1?"s":""} de salle par semaine</div>
+      <ul style="margin:0;padding-left:18px;font-size:14px;line-height:1.6">${f.contenu.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></details>`;}).join("")}
+    <div class="mut" style="border-top:1px solid var(--line);padding-top:10px">Pour le modifier, demandez-le à votre entraîneur.</div></div>`;
+}
+/* --- séances de la semaine : lecture commune à la création et à la discussion --- */
+function lireSeances(v){
+  const jours=[...Array(7)].map(()=>[]);
+  (Array.isArray(v)?v:[]).forEach(x=>{const d=Math.round(nombre(x&&x.jour)??-1);if(d<0||d>6)return;
+    jours[d].push({moment:String(x.moment||""),type:TYPES.includes(x.type)?x.type:"autre",titre:String(x.titre||"Séance"),min:rd(borne(x.min,5,300,60)),
+      rpe:rd(borne(x.rpe,1,10,5)),met:borne(x.met,1.5,11,5),contenu:(Array.isArray(x.contenu)?x.contenu:[]).map(String).slice(0,6)});});
+  return jours;
+}
+const machineAvant=(debut,jours,m)=>{return !!m&&jours.some((l,i)=>decale(debut,i)<m&&l.some(x=>x.type==="robot"&&/machine|robot|pongbot|lance/i.test(x.titre+" "+x.contenu.join(" "))));};
+function ligneSeance(x,i,n,futur){
+  return `<div style="border-top:1px solid var(--line);padding:12px 0">
+      <div class="between" style="align-items:flex-start"><div><div class="u" style="color:${COUL_T[x.type]||"var(--mut)"}">${esc(x.moment||"")} · ${x.min} min · effort ${x.rpe}/10</div>
+        <div style="font-weight:700;font-size:16px">${esc(x.titre)}</div></div>
+        <div class="row" style="gap:4px"><button class="${x.fait?"ghost ":""}s" ${futur?"disabled":""} onclick="faitPlan(${i},${n})">${x.fait?"✓ Fait":"Fait"}</button>
+          ${x.fait?"":`<button class="icon" onclick="supprimerSeance(${i},${n})" aria-label="Supprimer la séance">✕</button>`}</div></div>
+      <ul style="margin:8px 0 0;padding-left:18px;font-size:14px;line-height:1.6">${x.contenu.map(c=>`<li>${esc(c)}</li>`).join("")}</ul></div>`;
+}
+function cartePrevu(){
+  const P=S.plan, i=P?jours2(P.debut,S.jour):-1, j=i>=0&&i<=6?P.jours[i]:null, f=phaseProg(S.jour);
+  return `<div class="card"><div class="between" style="margin-bottom:8px"><div class="t" style="margin:0">Au programme</div>${f?`<div class="mut">${esc(f.nom)}</div>`:""}</div>
+    ${!j?`<div class="mut">Aucune semaine planifiée pour ce jour. Demandez-la à votre entraîneur, ou créez-la dans l'onglet Semaine.</div>`
+      :j.seances.length?j.seances.map((x,n)=>ligneSeance(x,i,n,S.jour>aujourdhui())).join(""):`<div class="ok" style="margin-top:0">Repos. Marche, mobilité, sommeil : c'est là que la charge devient du progrès.</div>`}
+    ${P?`<button class="ghost s" style="width:100%;margin-top:10px" onclick="go('semaine')">Voir toute la semaine</button>`:""}</div>`;
+}
+/* --- affichage --- */
+function carteChat(q){return `<div class="card" id="chat-${q}">${corpsChat(q)}</div>`;}
+function majChat(q){const c=document.getElementById("chat-"+q);if(c){c.innerHTML=corpsChat(q);habiller();}}
+function ouvrirChat(q){go(q);const c=document.getElementById("chat-"+q);if(c)c.scrollIntoView();}
+const riche=t=>esc(t).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/\n/g,"<br>");
+function bulle(q,m,i){
+  if(m.r==="u")return `<div style="display:flex;justify-content:flex-end;margin-top:10px"><div style="max-width:86%;padding:10px 13px;border-radius:16px 16px 4px 16px;background:color-mix(in srgb,var(--ac) 30%,var(--raise));font-size:14.5px;line-height:1.5">${riche(m.t)}</div></div>`;
+  return `<div style="margin-top:10px;padding:12px 14px;border-radius:16px 16px 16px 4px;background:var(--raise);font-size:14.5px;line-height:1.55">${riche(m.t)}${m.p?blocProp(q,m,i):""}</div>`;
+}
+function corpsChat(q){
+  const c=CHATS[q], l=fil(q), nb=chatOuvert[q]?l.length:Math.min(4,l.length), occ=chatOccupe===q;
+  return `<div class="between" style="margin-bottom:8px"><div class="t" style="margin:0">${c.titre}</div>${l.length?`<button class="ghost s" onclick="effacerChat('${q}')" ${occ?"disabled":""}>Effacer</button>`:""}</div>
+    ${l.length?"":`<div class="mut">${c.intro}</div>`}
+    ${l.length>4?`<button class="ghost s" style="width:100%" onclick="chatOuvert.${q}=!chatOuvert.${q};majChat('${q}')">${chatOuvert[q]?"Masquer les anciens messages":"Voir les "+(l.length-4)+" messages précédents"}</button>`:""}
+    ${l.slice(l.length-nb).map((m,k)=>bulle(q,m,l.length-nb+k)).join("")}
+    ${occ?`<div class="mut" style="margin-top:12px"><span class="spin">◠</span> Réflexion en cours, jusqu'à une minute. Gardez Carnet ouvert.</div>`:""}
+    ${chatErr[q]?`<div class="warn">${esc(chatErr[q])}<button class="s" style="display:block;margin-top:9px" onclick="envoyerChat('${q}',true)">Réessayer</button></div>`:""}
+    ${!S.profile.cle?`<div class="warn">Ajoutez votre clé Anthropic dans les réglages.</div>`:`
+      ${!l.length?`<div class="row" style="flex-wrap:wrap;gap:7px;margin-top:12px">${c.idees.map((x,i)=>`<button class="chip" onclick="chatNote.${q}=CHATS.${q}.idees[${i}][1];majChat('${q}')">${x[0]}</button>`).join("")}</div>`:""}
+      <textarea id="note-${q}" rows="3" oninput="chatNote.${q}=this.value" placeholder="${c.place}" aria-label="Message" style="width:100%;margin-top:12px;font-family:var(--sans);font-size:16px;background:var(--raise);color:var(--txt);border:1px solid var(--line);border-radius:12px;padding:11px">${esc(chatNote[q])}</textarea>
+      <button style="width:100%;margin-top:8px" onclick="envoyerChat('${q}')" ${chatOccupe?"disabled":""}>Envoyer</button>`}`;
+}
+function effacerChat(q){if(!confirm("Effacer cette discussion ? Les changements déjà appliqués sont conservés."))return;S.chats[q]=[];chatErr[q]="";sauver();majChat(q);}
+const LIB={axes:"Priorités techniques",heures:"Pickleball, h/semaine",muscu:"Séances de salle",fixes:"Activités fixes",machine:"Arrivée de la machine",dupr:"DUPR actuel",duprBut:"DUPR visé",champ:"Date du championnat",
+  consignesSport:"Consignes d'entraînement",eviter:"Aliments à éviter",cuisine:"Cuisine max, min",personnes:"Personnes au dîner",consignesRepas:"Consignes de repas",rythme:"Rythme de poids, kg/semaine"};
+const nomRepas=k=>k?((JOW[k]||BASES[k]||{}).nom||k):"rien de prévu";
+function blocProp(q,m,i){
+  const p=m.p, s=(t,h)=>`<div style="margin-top:10px"><div class="u" style="color:var(--ac)">${t}</div><div style="font-size:14px;line-height:1.6">${h}</div></div>`, court=k=>dateFr(k,{weekday:"short",day:"numeric",month:"short"});
+  const mach=(p.reglages||{}).machine||sem().machine, w=p.semaine, sol=w?bilanPlan({jours:w.jours.map(x=>({seances:x}))}):null;
+  return `<div style="border:1px solid color-mix(in srgb,var(--ac) 55%,var(--line));border-radius:14px;padding:12px;margin-top:12px;background:var(--card)">
+    <div style="font-weight:700">${m.etat==="ok"?"✓ Appliqué":m.etat==="non"?"Ignoré":"Changements proposés"}</div>
+    ${p.programme?s("Programme",p.programme.map(f=>`<b>${esc(f.nom)}</b> · ${court(f.du)} → ${court(f.au)}`).join("<br>")):""}
+    ${w?s("Semaine du "+court(w.debut),w.jours.map((l,d)=>{const k=decale(w.debut,d);return k<m.d?"":`<b>${court(k)}</b> · ${l.map(x=>`${esc(x.titre)}, ${x.min} min`).join(" + ")||"repos"}`;}).filter(Boolean).join("<br>")):""}
+    ${sol&&sol.pct>40?`<div class="warn">${sol.pct} % du pickleball est en solo, au-dessus de votre règle de 40 %.</div>`:""}
+    ${w&&machineAvant(w.debut,w.jours,mach)?`<div class="warn">Une séance utilise la machine avant son arrivée, prévue le ${dateFr(mach,{day:"numeric",month:"long"})}.</div>`:""}
+    ${p.menu?s("Menu",p.menu.map(x=>`<b>${court(x.date)}</b> · ${x.m} : ${esc(nomRepas(x.code))}`).join("<br>")):""}
+    ${p.nutrition?s("Plan de nutrition",[p.nutrition.resume,...(p.nutrition.axes||[]).map(a=>a.titre+" : "+a.action),p.nutrition.favoriser&&"Favoriser : "+p.nutrition.favoriser.join(", "),p.nutrition.limiter&&"Limiter : "+p.nutrition.limiter.join(", "),...Object.entries(p.nutrition.sport||{}).map(([k,v])=>({avant:"Avant",pendant:"Pendant",apres:"Après",tournoi:"Tournoi"})[k]+" : "+v)].filter(Boolean).map(esc).join("<br>")):""}
+    ${p.reglages?s("Réglages",Object.entries(p.reglages).map(([k,v])=>`${LIB[k]} : ${esc(estDate(v)?dateFr(v,{day:"numeric",month:"long",year:"numeric"}):String(v))}`).join("<br>")):""}
+    ${p.refaire?s("Menu","Nouveau choix de plats pour les jours restants"):""}
+    ${m.etat==="ok"?`<div class="row" style="gap:7px;margin-top:12px"><button class="s" style="flex:1" onclick="go('semaine')">Voir la semaine</button>${chatAvant&&chatAvant.m===m?`<button class="ghost s" style="flex:1" onclick="annulerProp('${q}')">Annuler</button>`:""}</div>
+        ${w&&S.plan&&S.plan.debut===w.debut&&!S.plan.jours.some(j=>j.repas.length)?`<button class="ghost s" style="width:100%;margin-top:8px" onclick="go('semaine');planifierRepas()" ${semOccupe?"disabled":""}>Créer les repas de cette semaine</button>`:""}`
+      :m.etat==="non"?"":`<div class="row" style="gap:7px;margin-top:12px"><button class="s" style="flex:1" onclick="appliquerProp('${q}',${i})" ${semOccupe?"disabled":""}>Appliquer</button><button class="ghost s" style="flex:1" onclick="ignorerProp('${q}',${i})">Ignorer</button></div>`}</div>`;
+}
+/* --- appel --- */
+function semaineTxt(repas){
+  const P=S.plan; if(!P)return "Aucune semaine planifiée."; const n=jours2(P.debut,aujourdhui());
+  return `Semaine du ${P.debut}${n<0?" (à venir)":n>6?" (terminée)":`, aujourd'hui = jour ${n}`}.\n`+P.jours.map((j,d)=>`jour ${d}, ${dateFr(decale(P.debut,d),{weekday:"long",day:"numeric",month:"long"})}${j.cible?", besoin "+j.cible+" kcal":""} : `
+    +(j.seances.map(x=>`${x.titre} (${x.type}, ${x.moment}, ${x.min} min, effort ${x.rpe}${x.fait?", FAIT":""}${repas?"":" : "+x.contenu.join(" / ")})`).join(" + ")||"repos")
+    +(repas?" || "+(j.repas.map(r=>`${r.m} ${r.r} ${(P.recettes[r.r]||{}).nom||""} ×${r.x}${r.fait?" MANGÉ":""}`).join(", ")||"aucun repas"):"")).join("\n");
+}
+function consigneChat(q){
+  const p=sem(), a=aujourdhui(), h=fil(q).slice(-16).map(m=>(m.r==="u"?"LUI : ":"TOI : ")+m.t+(m.p?` [changements proposés, ${m.etat==="ok"?"appliqués":m.etat==="non"?"refusés":"sans réponse"}]`:"")).join("\n\n");
+  const commun=`${REGLES_CONSEIL}
+
+${contexteConseil()}
+
+Nous sommes le ${dateFr(a,{weekday:"long",day:"numeric",month:"long",year:"numeric"})} (${a}), ${new Date().getHours()} h.
+PROGRAMME PAR PHASES
+${programmeTxt()}
+
+SEMAINE
+${semaineTxt(q==="repas")}
+`;
+  const fin=`
+DISCUSSION
+${h}
+
+Réponds à son dernier message. Style : direct, 120 mots au maximum, tu vouvoies, paragraphes courts, **gras** possible, pas de titre ni de tableau. Une question au maximum, seulement si la réponse change tes choix. Sois franc : si un objectif ou un délai est irréaliste ou risqué, dis-le et donne une étape mesurable. Une douleur vive, un gonflement ou une gêne qui dure appelle un arrêt et un avis médical, pas un simple allègement.
+Ne mets dans "changements" que ce qu'il demande ou que tu recommandes nettement ; omets les clés inutiles, et mets null s'il n'y a rien à changer. Il validera lui-même : écris « je vous propose », jamais « c'est fait ». Ne détaille pas dans "reponse" ce qui est déjà dans les changements.
+Réponds UNIQUEMENT avec un objet JSON valide :
+`;
+  if(q==="sport")return commun+`
+RÉGLAGES : ${p.heures} h de pickleball et ${p.muscu} séance(s) de salle par semaine ; activités fixes : ${p.fixes||"aucune"} ; priorités : ${p.axes} ; consignes : ${p.consignesSport||"aucune"}.
+Machine à balles (Pongbot Aura S) : ${p.machine?(p.machine>a?`PAS ENCORE REÇUE, attendue vers le ${p.machine}. Aucune séance avec la machine avant cette date ; le mur reste possible.`:`disponible depuis le ${p.machine}.`):"date inconnue."}
+
+Tu es son entraîneur de pickleball en simple et son préparateur physique. Le pickleball passe avant la musculation esthétique : la salle sert les jambes, les freinages, le tronc, l'épaule et le coude.
+Principes :
+- Cardio utile au simple : base en endurance facile (fréquence où l'on peut parler), puis intervalles courts proches des échanges, puis déplacements latéraux et départs-arrêts. Après une coupure, volume et sauts montent par paliers, 10 à 15 % par semaine environ.
+- Le niveau DUPR se gagne en match : dès que possible, des matchs contre des joueurs plus forts. Machine et mur ensemble : 40 % du temps de pickleball au maximum.
+- Un jour de repos complet par semaine, jamais plus de deux jours durs de suite, pas de jambes lourdes la veille d'un match.
+- Séances chiffrées : durée, séries, intensité, critère de réussite.
+`+fin+`{"reponse":"","changements":{
+ "programme":[{"nom":"","du":"AAAA-MM-JJ","au":"AAAA-MM-JJ","but":"","heures":5,"muscu":2,"contenu":[""]}],
+ "semaine":{"debut":"AAAA-MM-JJ","focus":"deux phrases","seances":[{"jour":0,"moment":"soir","type":"match|technique|robot|muscu|cardio|mobilite|badminton","titre":"","min":60,"rpe":6,"met":6,"contenu":["bloc chiffré"]}]},
+ "reglages":{"heures":5,"muscu":2,"fixes":"","axes":"","machine":"AAAA-MM-JJ","dupr":3.7,"duprBut":5,"champ":"AAAA-MM-JJ","consignesSport":"ce qui doit durer : douleur, horaires, préférences"}}}
+"programme" remplace tout le programme : donne toutes les phases, six au maximum, qui se suivent sans trou. heures = pickleball par semaine, muscu = séances de salle par semaine.
+"semaine" : pour modifier la semaine existante, garde son "debut" et redonne TOUTES les séances non faites d'aujourd'hui à la fin, même inchangées ; les jours passés et les séances faites sont conservés par l'app. Pour une nouvelle semaine, "debut" va d'aujourd'hui à dans 14 jours, de préférence un lundi. "jour" de 0 à 6 compte depuis "debut". Cinq lignes de contenu au maximum par séance. MET : match simple 7, technique 5.5, robot 5, muscu 5, cardio facile 7, intervalles 9, badminton détente 5.5, mobilité 2.5.`;
+  const cat=l=>Object.entries({...JOW,...BASES}).filter(([k])=>k[0]===l).map(([k,x])=>`${k} ${x.nom} (${x.kcal} kcal, P ${x.p} G ${x.g} L ${x.l}, ${x.min} min${x.al?", "+x.al:""})`).join(" ; ");
+  return commun+`
+RÉGLAGES : ${p.personnes} personne(s) au dîner ; cuisine ${p.cuisine} min au maximum ; à éviter : ${p.eviter||"rien"} ; consignes : ${p.consignesRepas||"aucune"} ; rythme de poids visé ${S.profile.rythme} kg/semaine.
+CATALOGUE, seuls codes possibles dans "menu" :
+Plats Jow du soir : ${cat("j")}
+Petits-déjeuners : ${cat("b")}
+Repas rapides sans cuisson longue : ${cat("l")}
+Collations : ${cat("s")}
+
+Tu es son nutritionniste du sport. Il cuisine un plat le soir et en mange le reste au déjeuner du lendemain.
+Principes :
+- Les calories et les protéines cibles sont calculées par l'app, entraînement compris : ne les contredis pas. Glucides surtout autour des grosses séances.
+- Une faim régulière l'après-midi se règle par le contenu du déjeuner et de la collation (protéines, fibres, quantité), pas par la volonté.
+- Conseille librement des aliments hors catalogue dans "reponse" ; "menu" n'accepte que les codes.
+- Jamais ce qui contredit une allergie, un traitement ou un aliment à éviter.
+`+fin+`{"reponse":"","changements":{
+ "menu":[{"jour":0,"m":"Petit-déjeuner|Déjeuner|Collation|Dîner","code":"j1"}],
+ "nutrition":{"resume":"","axes":[{"titre":"","constat":"","action":""}],"favoriser":[""],"limiter":[""],"sport":{"avant":"","pendant":"","apres":"","tournoi":""}},
+ "reglages":{"eviter":"","cuisine":30,"personnes":2,"consignesRepas":"ce qui doit durer : soirs sans cuisine, repas au bureau, goûts","rythme":0.5},
+ "refaire":true}}
+"menu" : seulement si des repas existent déjà dans la semaine ; "jour" est le numéro de jour de la semaine ci-dessus, à partir d'aujourd'hui, et seulement les repas à changer. Dîner : code j (cuisiné) ou l (soir sans cuisine). Le déjeuner du lendemain suit le dîner automatiquement : ne donne un déjeuner (code l) que s'il doit être différent. "code":null supprime un repas pris ailleurs.
+"nutrition" : ${S.profile.planNut?"seulement les rubriques à changer, chacune complète (elle remplace l'ancienne)":"indisponible : aucun plan n'existe encore, invite-le à le créer dans l'onglet Semaine"}.
+"refaire" : true pour refaire le choix de tous les plats restants ; n'utilise pas "menu" en même temps.
+"rythme" : entre 0 et 0,75, et seulement s'il en parle.`;
+}
+function lireChangements(q,c){
+  if(!c||typeof c!=="object")return null; const r={}, a=aujourdhui();
+  if(q==="sport"){
+    const pr=lireProgramme(c.programme); if(pr.length)r.programme=pr;
+    const w=c.semaine; if(w&&estDate(w.debut)){const memes=S.plan&&S.plan.debut===w.debut, e=jours2(a,w.debut), jours=lireSeances(w.seances);
+      if((memes&&e>=-6||e>=0&&e<=14)&&jours.some((l,i)=>l.length&&decale(w.debut,i)>=a))r.semaine={debut:w.debut,focus:txt(w.focus,500),jours};}
+  }else{
+    const P=S.plan, n=P?jours2(P.debut,a):9;
+    if(c.refaire===true&&P&&n<=6)r.refaire=true;
+    else if(P&&n<=6&&Array.isArray(c.menu)){
+      const ok={"Petit-déjeuner":"b","Déjeuner":"l","Collation":"s","Dîner":"jl"}, l=c.menu.map(x=>({d:Math.round(nombre(x&&x.jour)??-1),m:x&&x.m,code:x&&x.code!=null?String(x.code):null}))
+        .filter(x=>x.d>=Math.max(0,n)&&x.d<=6&&ok[x.m]&&(x.code===null||(JOW[x.code]||BASES[x.code])&&ok[x.m].includes(x.code[0]))&&P.jours[x.d].repas.length&&!P.jours[x.d].repas.some(y=>y.m===x.m&&(y.fait||y.vieux))).slice(0,28);
+      if(l.length)r.menu=l.map(x=>({...x,date:decale(P.debut,x.d)}));
+    }
+    const nu=c.nutrition; if(nu&&typeof nu==="object"&&S.profile.planNut){const o={};
+      if(txt(nu.resume,600))o.resume=txt(nu.resume,600);
+      const ax=(Array.isArray(nu.axes)?nu.axes:[]).map(x=>({titre:txt(x&&x.titre,120),constat:txt(x&&x.constat,400),action:txt(x&&x.action,600)})).filter(x=>x.titre&&x.action).slice(0,4); if(ax.length)o.axes=ax;
+      ["favoriser","limiter"].forEach(k=>{const l=phrases(nu[k],10);if(l.length)o[k]=l;});
+      const sp={};["avant","pendant","apres","tournoi"].forEach(k=>{if(txt((nu.sport||{})[k],600))sp[k]=txt(nu.sport[k],600);}); if(Object.keys(sp).length)o.sport=sp;
+      if(Object.keys(o).length)r.nutrition=o;}
+  }
+  const g=c.reglages, p=sem(), o={}; if(g&&typeof g==="object"){
+    const num={heures:[0,25],muscu:[0,7],dupr:[2,8],duprBut:[2,8],cuisine:[5,120],personnes:[1,8],rythme:[0,.75]}, droit=q==="sport"?["axes","heures","muscu","fixes","machine","dupr","duprBut","champ","consignesSport"]:["eviter","cuisine","personnes","consignesRepas","rythme"];
+    droit.forEach(k=>{if(g[k]==null)return; const v=num[k]?borne(g[k],...num[k],null):k==="machine"||k==="champ"?(estDate(g[k])?g[k]:null):txt(g[k],500);
+      if(v===null||v===""&&k!=="eviter"||v===(k==="rythme"?S.profile.rythme:p[k]))return; o[k]=v;});
+    if(Object.keys(o).length)r.reglages=o;}
+  return Object.keys(r).length?r:null;
+}
+async function envoyerChat(q,encore){
+  const l=fil(q), t=chatNote[q].trim(); if(chatOccupe||(!encore&&!t))return;
+  if(!encore||!l.length||l[l.length-1].r!=="u"){if(!t)return;l.push({r:"u",t:t.slice(0,2000),d:aujourdhui()});chatNote[q]="";}
+  chatOccupe=q;chatErr[q]="";sauver();majChat(q);ecranAllume(true);
+  try{
+    const brut=await claude(consigneChat(q),16000,"medium"); let r;
+    try{r=extraireJSON(brut);}catch(e){r=null;}
+    const rep=r?txt(r.reponse,4000):brut.includes("{")?"":txt(brut,4000); if(!rep)throw new Error("réponse illisible.");
+    const m={r:"a",t:rep,d:aujourdhui()}, c=r&&lireChangements(q,r.changements); if(c)m.p=c;
+    if(fil(q)===l){l.push(m);S.chats[q]=l.slice(-40);sauver();}
+  }catch(e){chatErr[q]="Pas de réponse : "+String(e.message||e);}
+  chatOccupe="";if(!semOccupe)ecranAllume(false);majChat(q);majChat(q==="sport"?"repas":"sport");
+}
+/* --- application, après validation --- */
+function ignorerProp(q,i){const m=fil(q)[i];if(m){m.etat="non";sauver();majChat(q);}}
+const photoEtat=()=>JSON.stringify({plan:S.plan,programme:S.profile.programme||null,semaine:S.profile.semaine||{},planNut:S.profile.planNut||null,rythme:S.profile.rythme});
+function appliquerProp(q,i){
+  const m=fil(q)[i], p=m&&m.p, a=aujourdhui(); if(!p||m.etat||semOccupe)return;
+  if((p.menu||p.refaire)&&(!S.plan||p.menu&&p.menu.some(x=>decale(S.plan.debut,x.d)!==x.date)))return toast("La semaine a changé : redemandez-le");
+  if(p.semaine&&S.plan&&S.plan.debut!==p.semaine.debut&&jours2(S.plan.debut,a)<=6&&!confirm("Remplacer la semaine du "+dateFr(S.plan.debut,{day:"numeric",month:"long"})+" ? Ses repas seront à recréer. Ce qui est déjà noté dans le journal est conservé."))return;
+  const avant=photoEtat();
+  if(p.programme)S.profile.programme=p.programme;
+  if(p.reglages)Object.entries(p.reglages).forEach(([k,v])=>{if(k==="rythme")S.profile.rythme=v;else S.profile.semaine={...(S.profile.semaine||{}),[k]:v};});
+  if(p.semaine)poserSemaine(p.semaine);
+  if(p.nutrition&&S.profile.planNut){const n=S.profile.planNut;S.profile.planNut={...n,...p.nutrition,sport:{...n.sport,...(p.nutrition.sport||{})},cree:Date.now()};
+    if(S.plan&&p.menu)S.plan.planVu=S.profile.planNut.cree;}
+  if(p.menu)poserMenu(p.menu);
+  if(p.reglages&&p.reglages.rythme!=null&&S.plan&&!p.refaire)recalerPlan();
+  m.etat="ok";chatAvant={m,avant,apres:photoEtat()};sauver();
+  if(p.refaire){chatAvant=null;rendre();toast("Nouveau menu en préparation");planifierRepas().then(()=>{if(semErreur)toast("Menu non refait : voir l'onglet Semaine");majChat(q);});return;}
+  rendre();toast("Changements appliqués");
+}
+function annulerProp(q){
+  const c=chatAvant; if(!c)return; if(photoEtat()!==c.apres){chatAvant=null;majChat(q);return toast("Impossible : vous avez modifié la semaine depuis");}
+  const o=JSON.parse(c.avant);S.plan=o.plan;S.profile.programme=o.programme;S.profile.semaine=o.semaine;S.profile.planNut=o.planNut;S.profile.rythme=o.rythme;
+  c.m.etat="non";chatAvant=null;sauver();rendre();toast("Changements annulés");
+}
+/* Besoins et portions des jours à venir. */
+function recalerPlan(){
+  const P=S.plan, n=jours2(P.debut,aujourdhui()), c=ciblesPlan(P);
+  P.jours.forEach((j,i)=>{if(i>=n&&j.repas.length){j.cible=c[i];ajusterPortions(P,i);}});
+}
+function poserSemaine(w){
+  const a=aujourdhui(), ph=phase(w.debut);
+  if(S.plan&&S.plan.debut===w.debut){
+    S.plan.jours.forEach((j,i)=>{if(decale(w.debut,i)>=a)j.seances=[...j.seances.filter(x=>x.fait),...w.jours[i].filter(x=>!j.seances.some(y=>y.fait&&y.titre===x.titre))];});
+    if(w.focus)S.plan.focus=w.focus; S.plan.phase=ph.nom; recalerPlan();
+  }else S.plan=nouvelleSemaine(w.debut,ph,w.focus,w.jours.map((l,i)=>({seances:decale(w.debut,i)>=a?l:[],repas:[]})));
+  semJour=null;
+}
+function nouvelleSemaine(debut,ph,focus,jours){
+  const V=S.plan, suite=V&&V.mode==="restes"&&decale(V.debut,7)===debut;
+  return {debut,phase:ph.nom,focus:String(focus||""),jours,recettes:{},off:{},veille:suite?((V.jours[6].repas.find(r=>r.m==="Dîner")||{}).r||""):"",avant:V?[...new Set(V.jours.flatMap(j=>j.repas.map(r=>r.r)))].filter(k=>JOW[k]):[]};
+}
+function poserMenu(l){
+  const P=S.plan, n=Math.max(0,jours2(P.debut,aujourdhui())), soir=i=>((P.jours[i]||{repas:[]}).repas.find(r=>r.m==="Dîner")||{}).r||null, avant=P.jours.map((_,i)=>soir(i));
+  const pose=(d,m,code)=>{const j=P.jours[d], r=j.repas.find(x=>x.m===m); if(r&&(r.fait||r.vieux))return;
+    if(!code){j.repas=j.repas.filter(x=>x!==r);return;}
+    P.recettes[code]={...(JOW[code]||BASES[code])};
+    if(r){r.r=code;delete r.reste;}else{j.repas.push({m,x:1,r:code});j.repas.sort((x,y)=>ORDRE.indexOf(x.m)-ORDRE.indexOf(y.m));}};
+  l.forEach(x=>pose(x.d,x.m,x.code));
+  /* Le déjeuner du lendemain suit le dîner, sauf s'il a été choisi à part. */
+  for(let d=n;d<6;d++){const s=soir(d); if(s===avant[d]||l.some(x=>x.d===d+1&&x.m==="Déjeuner")||!P.jours[d+1].repas.length)continue;
+    pose(d+1,"Déjeuner",s&&JOW[s]?s:((P.choix||{}).dejeuners||[]).find(k=>k!==s)||"l1");}
+  const util=new Set(P.jours.flatMap(j=>j.repas.map(r=>r.r)));
+  Object.keys(P.recettes).forEach(k=>{if(!util.has(k)){delete P.recettes[k];if(P.ajoutes)delete P.ajoutes[k];}});
+  recalerPlan();
+}
+const ORDRE=["Petit-déjeuner","Déjeuner","Collation","Dîner"];
+
 /* ---------- Coach ---------- */
 function contexteCoach(){
   const p=S.profile, t=tendance(), o=cible();
@@ -1922,6 +2192,10 @@ ${fc.length?`FC de repos moyenne ${rd(fc.reduce((a,b)=>a+b)/fc.length)} bpm.`:""
 OBJECTIF SPORTIF
 ${objectifTxt()}
 ${planTxt()}
+Programme par phases : ${programmeTxt()}
+Machine à balles : ${sem().machine?(sem().machine>aujourdhui()?"attendue vers le "+sem().machine+", indisponible avant":"disponible"):"date inconnue"}.
+Consignes durables d'entraînement : ${sem().consignesSport||"aucune"}
+Consignes durables de repas : ${sem().consignesRepas||"aucune"}
 
 CHARGES SOULEVÉES
 ${charges.length?charges.join("\n"):"Aucun historique de charges."}`;
@@ -2774,7 +3048,7 @@ function importer(file){
   if(core){S.profile={...DEFAUT,...(core.profile||{})};
     // Répare les valeurs corrompues par l'ancienne conversion numérique
     Object.keys(S.profile).forEach(k=>{if(typeof S.profile[k]==="number"&&isNaN(S.profile[k]))S.profile[k]=DEFAUT[k]??"";}); S.mesures=core.mesures||[];
-    S.perfs=core.perfs||{}; S.courses=core.courses||[]; S.listeFusion=core.listeFusion||[]; S.coach=core.coach||null; S.conseil=core.conseil||null; S.plan=core.plan||null;}
+    S.perfs=core.perfs||{}; S.courses=core.courses||[]; S.listeFusion=core.listeFusion||[]; S.coach=core.coach||null; S.conseil=core.conseil||null; S.plan=core.plan||null; S.chats=core.chats||{};}
   S.journal=j||{};
   AUTH=await dbGet("auth");
   rendre();
